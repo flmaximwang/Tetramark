@@ -404,17 +404,14 @@ def test_stock_edit_show_and_ls(ledger_factory) -> None:
     assert edited["notes"] == "n"
 
     # The stock's only tube was never placed, so the stock is depleted: the
-    # default listing is active-only, and all_statuses reads it back.
-    assert [
-        row["id"] for row in ledger.stocks.ls("lot", all_statuses=True)
-    ] == [stock["id"]]
+    # default listing shows every status, so it is read back here.
+    assert [row["id"] for row in ledger.stocks.ls("lot")] == [stock["id"]]
     assert (
-        ledger.stocks.ls("lot", where={"supplier": "new"}, all_statuses=True)[0]["id"]
-        == stock["id"]
+        ledger.stocks.ls("lot", where={"supplier": "new"})[0]["id"] == stock["id"]
     )
-    assert (
-        ledger.stocks.ls("lot", where={"supplier": "old"}, all_statuses=True) == []
-    )
+    assert ledger.stocks.ls("lot", where={"supplier": "old"}) == []
+    # ``available_only`` keeps the active stocks, so the depleted one drops.
+    assert ledger.stocks.ls("lot", available_only=True) == []
     with pytest.raises(UsageError, match="unknown field"):
         ledger.stocks.ls("lot", where={"bogus": "x"})
     with pytest.raises(UsageError, match="nothing to edit"):
@@ -1684,7 +1681,7 @@ def test_aliquot_list_records_carry_no_events(ledger_factory) -> None:
     alq = stock["aliquots"][0]
     ledger.aliquots.move(alq, box="BOX", slot="A3", message="moved")
 
-    rows = ledger.aliquots.ls(all_statuses=True)
+    rows = ledger.aliquots.ls()
 
     assert len(rows) == 1
     assert "events" not in rows[0]
@@ -1848,10 +1845,8 @@ def test_wrong_type_hints_stay_off_for_other_misses(ledger_factory) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_aliquot_list_defaults_to_the_tubes_an_experiment_can_use(
-    ledger_factory,
-) -> None:
-    """Only in-stock tubes by default; --all and the complement show the rest."""
+def test_aliquot_list_defaults_to_every_tube(ledger_factory) -> None:
+    """Every tube by default; --available-only and the complement split them."""
     ledger = make_ledger(ledger_factory)
     item = new_item(ledger)
     new_box(ledger, "BOX", "grid96")
@@ -1861,7 +1856,7 @@ def test_aliquot_list_defaults_to_the_tubes_an_experiment_can_use(
     ledger.aliquots.status(second, "missing", message="not in the box")
 
     listed = ledger.aliquots.ls()
-    assert [row["id"] for row in listed] == [first]
+    assert [row["id"] for row in listed] == [first, second, third]
     # A list row is the show record: same keys, same values - except the
     # events, which a list never reads, and ``related``, which is a show-only
     # addition (Tetramark-obv.2 does not widen the list).
@@ -1873,17 +1868,18 @@ def test_aliquot_list_defaults_to_the_tubes_an_experiment_can_use(
     assert "related" not in listed[0]
     assert listed[0]["in_stock"] is True
 
-    every = ledger.aliquots.ls(all_statuses=True)
-    assert [row["id"] for row in every] == [first, second, third]
-    assert [row["in_stock"] for row in every] == [True, False, False]
+    assert [row["in_stock"] for row in listed] == [True, False, False]
+
+    available = ledger.aliquots.ls(available_only=True)
+    assert [row["id"] for row in available] == [first]
 
     left = ledger.aliquots.ls(in_stock=False)
     assert [row["id"] for row in left] == [second, third]
     assert all(row["path"] is None for row in left)
 
 
-def test_aliquot_list_status_filter_widens_the_default_scope(ledger_factory) -> None:
-    """Naming a status is a deliberate choice: it turns the in-stock scope off."""
+def test_aliquot_list_status_filter_narrows_the_listing(ledger_factory) -> None:
+    """Naming a status narrows the listing; it intersects with either scope."""
     ledger = make_ledger(ledger_factory)
     item = new_item(ledger)
     new_box(ledger, "BOX", "grid96")
@@ -1897,11 +1893,12 @@ def test_aliquot_list_status_filter_widens_the_default_scope(ledger_factory) -> 
     assert [
         row["id"] for row in ledger.aliquots.ls(status=("stored", "missing"))
     ] == [first, second]
-    # --all with a status is redundant but legal.
+    # A scope and a status intersect: only a stored tube counts as available.
+    assert ledger.aliquots.ls(status=("missing",), available_only=True) == []
     assert [
         row["id"]
-        for row in ledger.aliquots.ls(status=("missing",), all_statuses=True)
-    ] == [second]
+        for row in ledger.aliquots.ls(status=("stored",), available_only=True)
+    ] == [first]
     # --not-in-stock still intersects with an explicit status filter.
     assert [
         row["id"]
@@ -1969,9 +1966,15 @@ def test_aliquot_list_filters_by_stock_kind_stock_and_where(ledger_factory) -> N
         "UPDATE `aliquot` SET `label` = 'first tube' WHERE `id` = %s", (first,)
     )
 
-    assert [row["id"] for row in ledger.aliquots.ls(kind="lot")] == [first]
+    assert [row["id"] for row in ledger.aliquots.ls(kind="lot")] == [first, second]
+    assert [
+        row["id"] for row in ledger.aliquots.ls(kind="lot", available_only=True)
+    ] == [first]
     assert [row["id"] for row in ledger.aliquots.ls(kind="prep")] == [only]
-    assert [row["id"] for row in ledger.aliquots.ls(stock=lot["id"])] == [first]
+    assert [row["id"] for row in ledger.aliquots.ls(stock=lot["id"])] == [
+        first,
+        second,
+    ]
     # An id prefix follows the same rule as every other reference: it must
     # name exactly one stock, or the command refuses with the candidates.
     with pytest.raises(UsageError, match="ambiguous"):
@@ -1980,14 +1983,17 @@ def test_aliquot_list_filters_by_stock_kind_stock_and_where(ledger_factory) -> N
         row["id"] for row in ledger.aliquots.ls(where=["label=first tube"])
     ] == [first]
     assert [
-        row["id"] for row in ledger.aliquots.ls(all_statuses=True, where=["seq=2"])
+        row["id"] for row in ledger.aliquots.ls(where=["seq=2"])
     ] == [second]
 
     # A child stock is its own listing: a stock filter never follows lineage.
     child = ledger.stocks.add("lot", entity=item["id"], parent=lot["id"])
     child_tube = child["aliquots"][0]
     ledger.aliquots.move(child_tube, box="BOX", slot="A3", message="moved")
-    assert [row["id"] for row in ledger.aliquots.ls(stock=lot["id"])] == [first]
+    assert [row["id"] for row in ledger.aliquots.ls(stock=lot["id"])] == [
+        first,
+        second,
+    ]
     assert child_tube in [row["id"] for row in ledger.aliquots.ls()]
 
 
@@ -2029,8 +2035,8 @@ def test_aliquot_list_refuses_unknown_filters_and_empty_values(ledger_factory) -
         ledger.aliquots.ls(where=["status=stored"])
     with pytest.raises(UsageError, match="unknown field"):
         ledger.aliquots.ls(where=["nope=1"])
-    with pytest.raises(UsageError, match="--all and --not-in-stock"):
-        ledger.aliquots.ls(all_statuses=True, in_stock=False)
+    with pytest.raises(UsageError, match="--available-only and --not-in-stock"):
+        ledger.aliquots.ls(available_only=True, in_stock=False)
 
 
 def test_aliquot_list_status_validation_follows_the_pinned_stock_kind(
@@ -2080,7 +2086,12 @@ def test_aliquot_list_scope_covers_every_stock_kind(ledger_factory) -> None:
     )
     planned = ledger.stocks.add("fish_group", entity=line["id"], status="planned")
 
-    assert [row["id"] for row in ledger.aliquots.ls()] == [
+    assert {row["id"] for row in ledger.aliquots.ls()} == {
+        alive["aliquots"][0],
+        frozen["aliquots"][0],
+        planned["aliquots"][0],
+    }
+    assert [row["id"] for row in ledger.aliquots.ls(available_only=True)] == [
         alive["aliquots"][0],
         frozen["aliquots"][0],
     ]
@@ -2125,7 +2136,8 @@ def test_aliquot_list_scope_with_no_in_stock_status(
     stock = ledger.stocks.add("archived_lot", entity=item["id"], status="file_only")
     alq = stock["aliquots"][0]
 
-    assert ledger.aliquots.ls() == []
+    assert [row["id"] for row in ledger.aliquots.ls()] == [alq]
+    assert ledger.aliquots.ls(available_only=True) == []
     assert [row["id"] for row in ledger.aliquots.ls(in_stock=False)] == [alq]
     assert [row["id"] for row in ledger.aliquots.ls(status=("file_only",))] == [alq]
 

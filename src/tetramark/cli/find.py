@@ -53,6 +53,13 @@ def find_command(
         help="Also try the ledger's find.rewrites rules, in addition to QUERY "
         "(literal queries only; original hits rank first).",
     ),
+    available_only: bool = typer.Option(
+        False,
+        "--available-only",
+        help="Keep only what is on the shelf: in-stock aliquots, stocks and "
+        "entities with at least one in-stock aliquot. Boxes are containers "
+        "and are always kept.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """Find objects by id, alias, name, event message, kind text or filters."""
@@ -65,6 +72,7 @@ def find_command(
             where=where,
             where_any=where_any,
             with_rewrite=with_rewrite,
+            available_only=available_only,
         )
         # A miss names the rewrites that were tried; ``-E`` and a filter-only
         # listing never rewrite, and a failed rewrite is still worth reporting.

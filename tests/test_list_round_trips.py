@@ -249,13 +249,15 @@ def test_stock_list_runs_one_batched_read(
 
     rows = ledger.stocks.ls()
 
-    # The default scope is active-only: the `lot` with a tube in SHELF-1 and
-    # the placed stock, in kind order (bacterial, lot, prep) and then by id
-    # within the kind.
-    assert [row["kind"] for row in rows] == ["lot", "lot"]
+    # Every status by default: the depleted bacterial stock, the `lot` with a
+    # tube in SHELF-1, the placed stock and the prep with no aliquots, in kind
+    # order (bacterial, lot, prep) and then by id within the kind.
+    assert [row["kind"] for row in rows] == ["bacterial", "lot", "lot", "prep"]
     assert [row["id"] for row in rows] == [
+        built["stocks"][1]["id"],
         built["stocks"][0]["id"],
         built["stocks"][3]["id"],
+        built["stocks"][2]["id"],
     ]
     assert_single_read_process(invoke_log)
 
@@ -268,25 +270,21 @@ def test_stock_list_runs_one_batched_read(
     assert placed["aliquots_in_stock"] == 1
     assert placed["status"] == "active"
 
-    # ``all_statuses=True`` is the same single batch: the empty and depleted
-    # rows come back in the same kind-then-id order.
+    # ``available_only=True`` narrows the same single batch to the active rows.
     clear(invoke_log)
-    all_rows = ledger.stocks.ls(all_statuses=True)
-    assert [row["kind"] for row in all_rows] == ["bacterial", "lot", "lot", "prep"]
-    assert [row["id"] for row in all_rows] == [
-        built["stocks"][1]["id"],
+    available = ledger.stocks.ls(available_only=True)
+    assert [row["kind"] for row in available] == ["lot", "lot"]
+    assert [row["id"] for row in available] == [
         built["stocks"][0]["id"],
         built["stocks"][3]["id"],
-        built["stocks"][2]["id"],
     ]
     assert_single_read_process(invoke_log)
 
-    all_by_id = {row["id"]: row for row in all_rows}
-    depleted = all_by_id[built["stocks"][1]["id"]]
+    depleted = by_id[built["stocks"][1]["id"]]
     assert depleted["aliquots_in_stock"] == 0
     assert depleted["status"] == "depleted"
 
-    prep = all_by_id[built["stocks"][2]["id"]]
+    prep = by_id[built["stocks"][2]["id"]]
     assert prep["aliquots_in_stock"] == 0
     assert prep["status"] == "empty"
 
@@ -299,14 +297,26 @@ def test_aliquot_list_runs_one_batched_read(
 
     rows = ledger.aliquots.ls()
 
-    # `lot` has two unplaced tubes (pending) and one placed in the slotless
-    # SHELF-1; `placed` has one tube in BOX-1 A1.  The default in-stock scope
-    # returns exactly the two placed tubes.
-    assert len(rows) == 2
-    assert all(row["in_stock"] for row in rows)
-    assert {row["path"] for row in rows} == {"BOX-1:A1", "SHELF-1"}
+    # `lot` has two unplaced tubes (pending) plus the tubes placed in the
+    # slotless SHELF-1; `placed` has one tube in BOX-1 A1.  The default listing
+    # returns every tube, stored or not.
+    assert len(rows) == 5
+    assert not all(row["in_stock"] for row in rows)
+    assert {row["path"] for row in rows if row["in_stock"]} == {
+        "BOX-1:A1",
+        "SHELF-1",
+    }
     # The rows and their aliases: one JSON batch, one CSV pass for the column
     # names JSON omits for NULL values.
+    assert_single_read_process(invoke_log)
+
+    # ``available_only=True`` narrows the same single batch to the in-stock
+    # tubes.
+    clear(invoke_log)
+    available = ledger.aliquots.ls(available_only=True)
+    assert len(available) == 2
+    assert all(row["in_stock"] for row in available)
+    assert {row["path"] for row in available} == {"BOX-1:A1", "SHELF-1"}
     assert_single_read_process(invoke_log)
 
     # A box filter (a recursive box tree in the same statement) and a stock
@@ -319,7 +329,15 @@ def test_aliquot_list_runs_one_batched_read(
     assert_single_read_process(invoke_log)
 
     clear(invoke_log)
-    assert [row["seq"] for row in ledger.aliquots.ls(built["lot"]["id"])] == [3]
+    # The stock filter keeps the default scope: all three `lot` tubes.
+    assert [row["seq"] for row in ledger.aliquots.ls(built["lot"]["id"])] == [1, 2, 3]
+    assert_single_read_process(invoke_log)
+
+    clear(invoke_log)
+    assert [
+        row["seq"]
+        for row in ledger.aliquots.ls(built["lot"]["id"], available_only=True)
+    ] == [3]
     assert_single_read_process(invoke_log)
 
     # A pinned status is the one deliberate second batch: the status vocabulary
@@ -452,16 +470,14 @@ def test_per_query_path_replaces_query_many(
     assert EmbeddedDriver.query_many is not original, (
         "per_query_path did not patch query_many: both phases would run the batch"
     )
-    # Both stock scopes still fan out to one query per kind on the old path.
-    for scope in ({}, {"all_statuses": True}):
-        clear(invoke_log)
-        rows = ledger.stocks.ls(**scope)
-        assert rows, f"the fixture has stocks (scope={scope})"
-        json_calls = [fmt for fmt in invoke_log if fmt == "json"]
-        assert len(json_calls) > 1, (
-            f"per_query_path still made {len(json_calls)} JSON dolt sql "
-            f"call(s) (scope={scope})"
-        )
+    # The stock list still fans out to one query per kind on the old path.
+    clear(invoke_log)
+    rows = ledger.stocks.ls()
+    assert rows, "the fixture has stocks"
+    json_calls = [fmt for fmt in invoke_log if fmt == "json"]
+    assert len(json_calls) > 1, (
+        f"per_query_path still made {len(json_calls)} JSON dolt sql call(s)"
+    )
 
 
 def test_list_and_show_rows_match_per_query_results(
@@ -474,7 +490,7 @@ def test_list_and_show_rows_match_per_query_results(
         "entities": ledger.entities.ls(),
         "entities_item": ledger.entities.ls("item"),
         "stocks": ledger.stocks.ls(),
-        "stocks_all": ledger.stocks.ls(all_statuses=True),
+        "stocks_available": ledger.stocks.ls(available_only=True),
         "boxes": ledger.boxes.ls(),
         "box_grid": ledger.boxes.show("BOX-1"),
         "box_shelf": ledger.boxes.show("SHELF-1"),
@@ -488,7 +504,7 @@ def test_list_and_show_rows_match_per_query_results(
     assert ledger.entities.ls() == batched["entities"]
     assert ledger.entities.ls("item") == batched["entities_item"]
     assert ledger.stocks.ls() == batched["stocks"]
-    assert ledger.stocks.ls(all_statuses=True) == batched["stocks_all"]
+    assert ledger.stocks.ls(available_only=True) == batched["stocks_available"]
     assert ledger.boxes.ls() == batched["boxes"]
     assert ledger.boxes.show("BOX-1") == batched["box_grid"]
     assert ledger.boxes.show("SHELF-1") == batched["box_shelf"]

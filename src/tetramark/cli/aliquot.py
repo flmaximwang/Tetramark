@@ -319,14 +319,14 @@ def list_aliquots_command(
         [],
         "--status",
         help=(
-            "Only these statuses (repeatable; an explicit status turns the "
-            "default in-stock scope off)."
+            "Only these statuses (repeatable; ANDs with --available-only and "
+            "--not-in-stock)."
         ),
     ),
-    all_statuses: bool = typer.Option(
+    available_only: bool = typer.Option(
         False,
-        "--all",
-        help="Every status, including the tubes that left stock.",
+        "--available-only",
+        help="Only the tubes that are in stock.",
     ),
     not_in_stock: bool = typer.Option(
         False,
@@ -350,10 +350,12 @@ def list_aliquots_command(
     ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
-    """List the tubes an experiment can use (in stock by default).
+    """List tubes: every status by default.
 
-    Add `--all` for every status and `--not-in-stock` for the tubes that left
-    stock.  `--where` accepts every shared operator (`=`, `~`, `!=`, `!~`, `<`,
+    Add `--available-only` for the tubes that are in stock, or
+    `--not-in-stock` for the tubes that left stock; the two cannot be
+    combined.  `--status` narrows the same listing and intersects with either
+    scope.  `--where` accepts every shared operator (`=`, `~`, `!=`, `!~`, `<`,
     `<=`, `>`, `>=`) and `--where-any` is one OR group ANDed with them.
     Ordered comparisons are typed: `seq` numeric, `quantity` decimal,
     `created_at` ISO date/datetime, other columns in collation order; `=` and
@@ -371,7 +373,7 @@ def list_aliquots_command(
             box=box,
             status=status,
             in_stock=False if not_in_stock else None,
-            all_statuses=all_statuses,
+            available_only=available_only,
             where=where,
             where_any=where_any,
         )

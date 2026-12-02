@@ -127,8 +127,9 @@ four-entry `statuses:` block for every stock kind.
 | `consumed` | no | none (final) |
 
 Creation (`--status` on `tm stock add`/`tm aliquot add`, the CSV `status` column) accepts any of the
-four; only `stored` counts as in stock, so `tm aliquot list` shows `stored` tubes by default and only
-a `stored` tube may carry a box position. A later change (`tm aliquot status ALQ NEW`) must follow the
+four; only `stored` counts as in stock, so `tm aliquot list --available-only` keeps the `stored`
+tubes, and only a `stored` tube may carry a box position. A later change (`tm aliquot status ALQ
+NEW`) must follow the
 table. `--force` requires `-m/--message TEXT`, overrides the transition check and records
 `aliquot_event.forced = TRUE`; putting a wrongly `consumed` tube back means placing it again — a
 `move` of a not-in-stock tube restores `stored`.
@@ -147,12 +148,12 @@ syntax; the Python `where=` / `where_any=` arguments are the same code. The aliq
 fields, so it filters its own core columns and types its ordered values itself (below).
 
 ```sh
-tm entity list [KIND] [--where FILTER ...] [--where-any FILTER ...] [--json]
-tm stock list [KIND] [--all] [--where FILTER ...] [--where-any FILTER ...] [--json]
+tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] [--json]
+tm stock list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] [--json]
 tm box list [--where FILTER ...] [--where-any FILTER ...] [--json]
-tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--all | --not-in-stock] \
+tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock] \
   [--where FILTER ...] [--where-any FILTER ...] [--json]
-tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--json]
+tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--available-only] [--json]
 ```
 
 - `FILTER` is one of `field=value` (exact), `field~pattern` (regex), `field!=value`,
@@ -260,7 +261,7 @@ tm entity edit ID|ALIAS [--set FIELD=VALUE ...] [--json]
 tm entity note ID|ALIAS [TEXT] [--append] [--clear] [--json]
 tm entity rename ID|ALIAS NEW_NAME [--json]
 tm entity purge ID|ALIAS [--json]
-tm entity list [KIND] [--where FILTER ...] [--where-any FILTER ...] [--json]
+tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] [--json]
 ```
 
 `--set` and `--alias` are repeatable. `--name` also fills a kind's `name` field when it has one.
@@ -284,7 +285,9 @@ The default **list tables** abbreviate a UUID id to the shortest prefix that is 
 always print the full 36-character id, and datecode/sequence/aliquot ids are never shortened.
 `entity list` prints `id kind name stocks_available aliquots_in_stock notes`: the number of the
 entity's stocks whose derived status is `active`, and the in-stock aliquots summed over its stocks.
-Both are `0` for an entity without stocks; depleted and empty stocks are not counted.
+Both are `0` for an entity without stocks; depleted and empty stocks are not counted. It lists
+every entity by default; `--available-only` keeps only the entities with at least one `in_stock`
+aliquot (equivalently at least one `active` stock).
 
 Every list table ends with a `notes` column, always shown, as a one-line preview: the first
 non-empty line, whitespace-stripped, cut at 40 terminal cells with `…` when longer (CJK/Greek text is
@@ -302,7 +305,7 @@ tm stock add KIND --entity ID|ALIAS \
 tm stock show ID|ALIAS [--json]
 tm stock edit ID|ALIAS [--set FIELD=VALUE ...] [--json]
 tm stock note REF [TEXT] [--append] [--clear] [--json]
-tm stock list [KIND] [--all] [--where FILTER ...] [--where-any FILTER ...] [--json]
+tm stock list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] [--json]
 tm stock renumber [--id NEW | --auto | --map PATH] [--json] [REF ...]
 tm stock purge ID|ALIAS [--json]
 tm stock aliquot STOCK AMOUNT UNIT [--count N] [--status S] [--box NAME --slot S ...] [--json]
@@ -330,9 +333,9 @@ tm stock aliquot STOCK AMOUNT UNIT [--count N] [--status S] [--box NAME --slot S
   options). Each successful call is one write session and one Dolt commit and prints
   `Edited stock <kind> <id>`; REF resolves like `stock edit` (full id, alias, unique id prefix).
 - `stock list` prints `id kind entity_id entity_name aliquots_in_stock status notes`;
-  `entity_name` is the owning design's name, printed in full. By default it lists only the
-  `active` stocks (at least one aliquot in stock); `--all` adds the `empty` and `depleted` ones,
-  with the same columns. `status` is derived from the aliquots: `empty` (none), `active` (at least
+  `entity_name` is the owning design's name, printed in full. It lists every stock by default;
+  `--available-only` keeps only the `active` stocks (at least one aliquot in stock), with the same
+  columns. `status` is derived from the aliquots: `empty` (none), `active` (at least
   one in stock) or `depleted` (it has aliquots, but none in stock — an unplaced tube is not in
   stock either); it is a derived column, not a `--where` field. `--where` takes the shared filters
   and `--where-any` OR group (see
@@ -381,7 +384,7 @@ tm aliquot add STOCK [--count N] [--status S] [--box NAME --slot S ...] \
 tm aliquot show ALQ [--json]
 tm aliquot edit ALQ --set FIELD=VALUE ... [-m/--message TEXT] [--json]
 tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] \
-  [--all | --not-in-stock] [--where FIELD=VALUE ...] [--json]
+  [--available-only | --not-in-stock] [--where FIELD=VALUE ...] [--json]
 tm aliquot move ALQ --box NAME [--slot S] [--status S] -m MSG [--json]
 tm aliquot use ALQ [AMOUNT UNIT] -m MSG [--yes] [--json]
 tm aliquot use ALQ --revert-last -m MSG [--yes] [--json]
@@ -395,11 +398,12 @@ tm aliquot purge ALQ [--json]
   tube) and the new label is set, in one commit.
 
 - Alias strings like `STOCK`/`ALQ` mean a full ID (`1226FP01`) or an alias (`p035`).
-- `list` prints the tubes an experiment can use: only `stored` tubes by default, because a list is
-  the "what is available" view, not the history. `--all` adds every status and `--not-in-stock`
-  shows only the tubes that left stock (the missing/consumed audit). `--status S` is repeatable (OR)
-  and turns the default scope off, so `--status missing` works; `--all` with it is redundant but
-  legal, `--not-in-stock` with it intersects. `STOCK` limits
+- `list` prints every tube by default, whatever its status. `--available-only` keeps only the
+  `in_stock` tubes (the owning stock kind's in-stock status set), and `--not-in-stock` shows only
+  the tubes that left stock (the missing/consumed audit); the two are mutually exclusive.
+  `--status S` is repeatable (OR) and narrows by itself, so `--status missing` works;
+  `--available-only` with it computes the intersection, and `--not-in-stock` with it intersects.
+  `STOCK` limits
   the listing to one stock (not its child stocks), `--kind` to a stock kind, and `--box` to a box
   plus every box nested inside it. `--where` and `--where-any` take the shared syntax of
   **Filters** above on the aliquot columns; `FIELD=` (an empty value) means the column is empty —
@@ -667,8 +671,19 @@ prefix → alias prefix → name substring → alias substring → fields, and s
 `-E`/`--regex` makes QUERY a case-insensitive ICU regex over the same places, ranked id > alias > name
 > field (prefix and substring matches merged; ties by object type, kind and id); an invalid pattern is
 a usage error with no literal fallback. `--where` and `--where-any` apply the shared filters (see
-**Filters** above) to every hit and exclude aliquots; with no QUERY all matching objects are listed
+**Filters** above) to every hit — aliquots take part when they declare the fields, as on the
+aliquot list; a field they lack drops them; with no QUERY all matching objects are listed
 (`match` = `filter`) sorted by object type, kind and id. `history` merges aliquot events and the Dolt commits that touched the object.
+
+Every hit's `location` is the same path `aliquot show`/`list` and `stock show` print: an aliquot
+in a `grid` or `named` box reads `box_path:slot`, one in a `slotless` box reads the bare `box_path`
+(`Freezer/Shelf/Bag`), and a stock or entity aggregates the distinct locations of its tubes (an
+unplaced or out-of-stock tube contributes nothing; a box shows its own path). `--available-only`
+keeps what an experiment can use now — the `in_stock` aliquots, the `active` stocks, the entities
+with at least one `in_stock` aliquot — and always keeps every `box` (containers are not
+consumables); without it every match is shown. It still requires a QUERY or a
+`--where`/`--where-any` filter and applies to the original search, the zero-hit rewrite fallback
+and `--with-rewrite` alike.
 
 A ledger can declare `find.rewrites` rules in `ledger.yaml` (`{name, pattern, replacement}`; Python
 `re.fullmatch` + `match.expand`, validated at open with the rule named). They rewrite a **literal**

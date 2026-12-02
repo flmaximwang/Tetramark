@@ -2072,8 +2072,9 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     write(ledger, "alias", "add", "aliquot", first, "tube-A")
 
     before = commit_count(ledger)
+    # The default listing shows every tube, whatever its status.
     listed = json.loads(read(ledger, "aliquot", "list", "--json").output)
-    assert [row["id"] for row in listed] == [first]
+    assert [row["id"] for row in listed] == [first, second]
     assert listed[0]["aliases"] == ["tube-A"]
     # A list row is the show record without its events, and the read writes
     # nothing.
@@ -2085,7 +2086,13 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     assert "related" not in listed[0]
     assert commit_count(ledger) == before
 
-    table = read(ledger, "aliquot", "list")
+    available = json.loads(
+        read(ledger, "aliquot", "list", "--available-only", "--json").output
+    )
+    assert [row["id"] for row in available] == [first]
+    assert available[0] == listed[0]
+
+    table = read(ledger, "aliquot", "list", "--available-only")
     assert table.output.splitlines()[0].split() == [
         "id",
         "stock_kind",
@@ -2098,7 +2105,9 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     ]
     assert "SH-1/BOX:A1" in table.output
 
-    csv_rows = read(ledger, "--format", "csv", "aliquot", "list").output.splitlines()
+    csv_rows = read(
+        ledger, "--format", "csv", "aliquot", "list", "--available-only"
+    ).output.splitlines()
     assert csv_rows[0] == (
         "id,stock_kind,status,quantity,unit,label,path,stock_notes"
     )
@@ -2106,7 +2115,7 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     # Path then the clean stock_notes field (empty: the stock has no note).
     assert csv_rows[1].endswith("SH-1/BOX:A1,")
 
-    every = json.loads(read(ledger, "aliquot", "list", "--all", "--json").output)
+    every = json.loads(read(ledger, "aliquot", "list", "--json").output)
     assert [row["id"] for row in every] == [first, second]
     left = json.loads(
         read(ledger, "aliquot", "list", "--not-in-stock", "--json").output
@@ -2119,11 +2128,11 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     by_stock = json.loads(
         read(ledger, "aliquot", "list", stock["id"], "--json").output
     )
-    assert [row["id"] for row in by_stock] == [first]
+    assert [row["id"] for row in by_stock] == [first, second]
     by_kind = json.loads(
         read(ledger, "aliquot", "list", "--kind", "lot", "--json").output
     )
-    assert [row["id"] for row in by_kind] == [first]
+    assert [row["id"] for row in by_kind] == [first, second]
     by_box = json.loads(
         read(ledger, "aliquot", "list", "--box", "SH-1", "--json").output
     )
@@ -2167,9 +2176,11 @@ def test_cli_aliquot_list_scopes_filters_and_formats(
     where_status = invoke(ledger, "aliquot", "list", "--where", "status=stored")
     assert isinstance(where_status.exception, UsageError)
     assert "filter the status with --status" in str(where_status.exception)
-    both_scopes = invoke(ledger, "aliquot", "list", "--all", "--not-in-stock")
+    both_scopes = invoke(
+        ledger, "aliquot", "list", "--available-only", "--not-in-stock"
+    )
     assert isinstance(both_scopes.exception, UsageError)
-    assert "--all and --not-in-stock" in str(both_scopes.exception)
+    assert "--available-only and --not-in-stock" in str(both_scopes.exception)
 
 
 def _view_exists(ledger, name: str) -> bool:

@@ -154,7 +154,6 @@ def build_ledger(ledger_factory) -> dict[str, Any]:
 
 def listed(ledger, stock: str | None = None, **kwargs: Any) -> set[str]:
     """The ids the facade lists (every status unless the caller narrows it)."""
-    kwargs.setdefault("all_statuses", True)
     return {
         str(row["id"]) for row in ledger.aliquots.ls(stock, **kwargs)
     }
@@ -396,18 +395,16 @@ def test_the_or_group_ands_with_the_where_filters(ledger_factory) -> None:
     data = build_ledger(ledger_factory)
     ledger, rows = data["ledger"], data["ids"]
 
-    # The OR group alone: the default in-stock scope still applies.
-    assert listed(ledger, all_statuses=False, where_any=["label=gamma"]) == {
+    # The OR group alone: the scope is the caller's, not an implicit one.
+    assert listed(ledger, available_only=True, where_any=["label=gamma"]) == {
         rows["gamma"]
     }
+    assert listed(ledger, where_any=["label=gamma"]) == {
+        rows["gamma"],
+        rows["gamma2"],
+    }
     assert listed(
-        ledger, all_statuses=True, where_any=["label=gamma"]
-    ) == {rows["gamma"], rows["gamma2"]}
-    assert listed(
-        ledger,
-        all_statuses=False,
-        in_stock=False,
-        where_any=["label=gamma"],
+        ledger, in_stock=False, where_any=["label=gamma"]
     ) == {rows["gamma2"]}
     assert listed(
         ledger, status="pending", where_any=["label=gamma"]
@@ -477,7 +474,6 @@ def test_the_api_and_the_cli_agree(ledger_factory, cli_env: None) -> None:
         ledger,
         "aliquot",
         "list",
-        "--all",
         "--where",
         "quantity>=2",
         "--where-any",
@@ -486,7 +482,7 @@ def test_the_api_and_the_cli_agree(ledger_factory, cli_env: None) -> None:
         "label=delta",
     )
     assert set(cli) == expected
-    assert cli_ids(ledger, "aliquot", "list", "--all", "-w", "label=beta") == [
+    assert cli_ids(ledger, "aliquot", "list", "-w", "label=beta") == [
         rows["beta"]
     ]
 
@@ -601,7 +597,6 @@ def test_the_record_shape_order_and_the_one_read_batch(
     records = ledger.aliquots.ls(
         where=["quantity>=1.5", "label!~^zzz"],
         where_any=["label~^a", "label=delta"],
-        all_statuses=True,
     )
     assert {row["id"] for row in records} == {
         data["ids"]["alpha"],
@@ -613,7 +608,7 @@ def test_the_record_shape_order_and_the_one_read_batch(
 
     # The record shape is the list shape: no events, sorted aliases, derived
     # in_stock, the same keys as tm aliquot show.
-    every = ledger.aliquots.ls(all_statuses=True)
+    every = ledger.aliquots.ls()
     for record in every:
         assert set(record) == RECORD_KEYS
         assert isinstance(record["aliases"], list)

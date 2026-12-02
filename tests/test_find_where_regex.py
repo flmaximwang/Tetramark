@@ -1014,15 +1014,32 @@ def test_search_runs_one_pass_and_find_delegates_to_it(
 ) -> None:
     ledger = where_ledger
     ledger.entities.add("item", name="alpha")
-    scans: list[tuple[str, bool]] = []
+    scans: list[tuple[str, bool, bool]] = []
 
-    def fake_pass(ledger_arg, text, *, regex, filters, any_filters=()):
-        scans.append((text, regex))
+    def fake_pass(
+        ledger_arg,
+        text,
+        *,
+        regex,
+        filters,
+        any_filters=(),
+        available_only=False,
+    ):
+        scans.append((text, regex, available_only))
         return []
 
     monkeypatch.setattr(find_module, "_search_pass", fake_pass)
-    assert search(ledger, "alpha", regex=True, where=["kind=item"]) == []
-    assert scans == [("alpha", True)]
+    assert (
+        search(
+            ledger,
+            "alpha",
+            regex=True,
+            where=["kind=item"],
+            available_only=True,
+        )
+        == []
+    )
+    assert scans == [("alpha", True, True)]
 
     # find()'s query branch goes through search() with the parsed filters.
     delegated: list[dict[str, object]] = []
@@ -1049,6 +1066,7 @@ def test_search_runs_one_pass_and_find_delegates_to_it(
     assert delegated[0]["query"] == "alpha"
     assert delegated[0]["regex"] is False
     assert delegated[0]["filters"]  # parsed once, passed as Filter objects
+    assert delegated[0]["available_only"] is False
     assert rows[0]["rank"] == 1
 
 

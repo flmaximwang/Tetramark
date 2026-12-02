@@ -316,13 +316,15 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     )
     assert missing["status"] == "missing"
 
-    # Aliquot list: in stock by default; --all/--status widen; the table and
-    # JSON forms match the command reference.
+    # Aliquot list: every status by default; --available-only/--status narrow;
+    # the table and JSON forms match the command reference.
     listed = run_json("aliquot", "list", stock_id)
     assert [row["id"] for row in listed] == [
         f"{stock_id}.1",
         f"{stock_id}.2",
         f"{stock_id}.3",
+        f"{stock_id}.4",
+        f"{stock_id}.5",
     ]
     # `show` carries the tube's events, oldest first; a list item is the same
     # record without them (a list must not read every tube's event trail) and
@@ -379,15 +381,9 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     assert [
         row["id"] for row in run_json("aliquot", "list", "--not-in-stock")
     ] == [f"{stock_id}.4", f"{stock_id}.5"]
-    assert {
-        row["id"] for row in run_json("aliquot", "list", "--all")
-    } == {
-        f"{stock_id}.1",
-        f"{stock_id}.2",
-        f"{stock_id}.3",
-        f"{stock_id}.4",
-        f"{stock_id}.5",
-    }
+    assert [
+        row["id"] for row in run_json("aliquot", "list", "--available-only")
+    ] == [f"{stock_id}.1", f"{stock_id}.2", f"{stock_id}.3"]
     assert [
         row["id"] for row in run_json("aliquot", "list", "--box", "FR-1")
     ] == [f"{stock_id}.1", f"{stock_id}.2", f"{stock_id}.3"]
@@ -687,7 +683,7 @@ def test_migration_recipe_explicit_ids_and_csv_roundtrip(
     run("check")
 
     # Row counts per kind (header included in CSV), exactly as the migration
-    # guide spells them: --all counts every stock, active or not.
+    # guide spells them: the stock list counts every stock, active or not.
     construct_count = len(
         run("--format", "csv", "entity", "list", "protein_construct")
         .output.splitlines()
@@ -696,13 +692,11 @@ def test_migration_recipe_explicit_ids_and_csv_roundtrip(
         run("--format", "csv", "entity", "list", "plasmid").output.splitlines()
     )
     bacterial_count = len(
-        run("--format", "csv", "stock", "list", "--all", "bacterial_glycerol")
+        run("--format", "csv", "stock", "list", "bacterial_glycerol")
         .output.splitlines()
     )
     prep_count = len(
-        run(
-            "--format", "csv", "stock", "list", "--all", "plasmid_prep"
-        ).output.splitlines()
+        run("--format", "csv", "stock", "list", "plasmid_prep").output.splitlines()
     )
     assert (construct_count, plasmid_count, bacterial_count, prep_count) == (2, 2, 2, 2)
 

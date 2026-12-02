@@ -3,17 +3,17 @@
 ``tests/data/golden/stock_list.table`` pins the default table of ``tm stock
 list``: the column set and order (``id kind entity_id entity_name
 aliquots_in_stock status notes``), the shortened uuid ``entity_id``, an entity
-name long enough to prove names print in full, the notes preview and only the
-``active`` row -- the default scope hides the stocks whose derived ``status``
-is ``empty`` (no aliquots) or ``depleted`` (every aliquot has left stock).
+name long enough to prove names print in full, the notes preview, and all three
+rows -- the default scope prints every stock, so the active row comes back with
+the ``empty`` one (no aliquots) and the ``depleted`` one (every aliquot has left
+stock).
 
-``tests/data/golden/stock_list_all.table`` pins the same table for ``tm stock
-list --all``: the empty and depleted rows come back with the active one, in
-the same column set and order, so the ``--all`` widening has its own stable
-golden and the default file stays active-only.  Between the two files the three
-fixture notes pin the preview: a two-line note prints ``(+1 lines)``, a note
-wider than 40 terminal cells is cut with ``…``, and a CJK/Greek note is
-measured in terminal cells.
+``tests/data/golden/stock_list_available.table`` pins the same table for ``tm
+stock list --available-only``: only the ``active`` row, in the same column set
+and order, so the narrowing has its own stable golden and the default file
+stays complete.  Between the two files the three fixture notes pin the preview:
+a two-line note prints ``(+1 lines)``, a note wider than 40 terminal cells is
+cut with ``…``, and a CJK/Greek note is measured in terminal cells.
 
 ``tests/data/golden/entity_list.table`` pins the default table of ``tm entity
 list``: the column set and order (``id kind name stocks_available
@@ -262,18 +262,26 @@ def _build_boxes(ledger) -> None:
 
 
 def test_stock_list_golden_table(cli_env: None, ledger_factory) -> None:
-    """The default table is active-only; ``--all`` adds the other statuses."""
+    """The default table shows every status; ``--available-only`` narrows."""
     ledger = ledger_factory(
         [REPO_PRESETS / "base.yaml"], name="golden-stock-list", id_prefix="77"
     )
     _build_stocks(ledger)
 
-    # The default scope: exactly the stock with a tube still in stock.
+    # The default scope: every stock, empty and depleted rows included.
     _assert_golden(_table(ledger, "stock", "list"), "stock_list.table")
-    # ``--all``: the same columns with the empty and depleted rows restored.
+    # ``--available-only``: the same columns with only the active row.
     _assert_golden(
-        _table(ledger, "stock", "list", "--all"), "stock_list_all.table"
+        _table(ledger, "stock", "list", "--available-only"),
+        "stock_list_available.table",
     )
+
+    # ``--all`` is gone: typer rejects the retired option with its exit 2.
+    rejected = CliRunner().invoke(
+        app, ["--ledger", str(ledger.path), "stock", "list", "--all"]
+    )
+    assert rejected.exit_code == 2, rejected.output
+    assert "--all" in rejected.output
 
 
 def test_entity_list_golden_table(cli_env: None, ledger_factory) -> None:

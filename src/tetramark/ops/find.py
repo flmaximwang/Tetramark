@@ -85,6 +85,7 @@ from tetramark.core.objects import (
     _box_paths,
     box_kind_columns,
     box_kind_from,
+    status_is_in_stock,
 )
 from tetramark.errors import LedgerError, UsageError, try_find_hint
 from tetramark.schema.ddl import CORE_COLUMNS
@@ -92,6 +93,7 @@ from tetramark.schema.model import FieldType, Kind, Rewrite
 
 if TYPE_CHECKING:  # pragma: no cover - import only for type checkers
     from tetramark.core.ledger import Ledger
+    from tetramark.schema.model import EffectiveSchema
 
 __all__ = [
     "OBJECT_ORDER",
@@ -298,7 +300,8 @@ class _ReadBatch:
         self.add(
             "locations",
             "SELECT l.`aliquot_id` AS `aliquot_id`, l.`stock_id` AS `stock_id`, "
-            "s.`entity_id` AS `entity_id`, l.`location` AS `location` "
+            "s.`entity_id` AS `entity_id`, "
+            "COALESCE(l.`location`, l.`box_path`) AS `location` "
             "FROM `v_aliquot_location` l JOIN `stock` s ON s.`id` = l.`stock_id`",
         )
         self.add("entities", "SELECT `id`, `name`, `kind` FROM `entity`")
@@ -318,6 +321,8 @@ class _IdentityMaps:
         self,
         fetched: list[list[dict[str, Any]]],
         positions: Mapping[str, int],
+        *,
+        schema: EffectiveSchema,
     ) -> None:
         entity_rows = fetched[positions["entities"]]
         self.entity_names = {
@@ -342,6 +347,33 @@ class _IdentityMaps:
         }
         self.aliquot_statuses = {
             str(row["id"]): row.get("status") for row in aliquot_rows
+        }
+        # Availability, derived from the rows above and the schema's status
+        # sets -- never from a hard-coded status name and with no extra SQL.
+        status_sets: dict[str, Any] = {}
+        self.in_stock_aliquots: set[str] = set()
+        for aliquot_id, status in self.aliquot_statuses.items():
+            stock_kind = self.stock_kinds.get(
+                self.aliquot_stocks.get(aliquot_id, ""), ""
+            )
+            if stock_kind not in status_sets:
+                status_sets[stock_kind] = schema.status_set(stock_kind)
+            status_set = status_sets[stock_kind]
+            if (
+                status_set is not None
+                and status is not None
+                and status_is_in_stock(status_set, str(status))
+            ):
+                self.in_stock_aliquots.add(aliquot_id)
+        self.active_stocks = {
+            stock_id
+            for aliquot_id, stock_id in self.aliquot_stocks.items()
+            if aliquot_id in self.in_stock_aliquots
+        }
+        self.active_entities = {
+            entity_id
+            for stock_id in self.active_stocks
+            if (entity_id := self.stock_entities.get(stock_id)) is not None
         }
         self.aliases = _alias_map(fetched[positions["aliases"]])
         (
@@ -372,6 +404,24 @@ class _IdentityMaps:
                 return None
             return self.stock_kinds.get(self.aliquot_stocks[object_id], ""), None
         return None
+
+    def is_available(self, object_type: str, object_id: str) -> bool:
+        """Whether one object passes the ``--available-only`` predicate.
+
+        A box is a container, never a consumable, so it always passes.  An
+        aliquot passes when its status is in stock for its owning stock kind's
+        status set; a stock passes when it holds at least one such aliquot, and
+        an entity when one of its stocks does.
+        """
+        if object_type == "box":
+            return True
+        if object_type == "aliquot":
+            return object_id in self.in_stock_aliquots
+        if object_type == "stock":
+            return object_id in self.active_stocks
+        if object_type == "entity":
+            return object_id in self.active_entities
+        return False
 
 
 def _add_search_statements(
@@ -686,6 +736,7 @@ def search(
     where_any: Where = (),
     filters: tuple[Filter, ...] | None = None,
     any_filters: tuple[Filter, ...] | None = None,
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
     """One search pass over one ledger (the pure core of :func:`find`).
 
@@ -705,6 +756,9 @@ def search(
     spec-6 event table (``note``/``purpose``) is refused up front by
     :func:`tetramark.core.events.require_spec7_event_columns` with the migration
     hint instead of a raw database error about the missing column.
+
+    ``available_only`` keeps only in-stock aliquots, the stocks that hold one
+    and the entities that own such a stock; boxes always stay (spec 7zn.1).
     """
     require_spec7_event_columns(ledger)
     parsed = (
@@ -721,7 +775,12 @@ def search(
     if not text:
         raise UsageError("the search query must not be empty")
     return _search_pass(
-        ledger, text, regex=regex, filters=parsed, any_filters=parsed_any
+        ledger,
+        text,
+        regex=regex,
+        filters=parsed,
+        any_filters=parsed_any,
+        available_only=available_only,
     )
 
 
@@ -733,6 +792,7 @@ def find(
     where: Where = (),
     where_any: Where = (),
     with_rewrite: bool = False,
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Search one ledger by id, alias, name, kind text and/or filters.
 
@@ -757,6 +817,14 @@ def find(
     pattern, a ``--where`` pattern and a ``--where-any`` pattern are never
     rewritten, and both filter groups narrow rewrite hits exactly like original
     ones.
+
+    ``available_only`` narrows every pass (the original query, the zero-hit
+    rewrite fallback, ``with_rewrite`` and the filter-only listing): an aliquot
+    stays only when its status is in stock for its owning stock kind's status
+    set, a stock only when it holds at least one such aliquot, and an entity
+    only when one of its stocks does.  Boxes are containers, not consumables,
+    and always stay.  The predicate is derived from the rows the search batch
+    already fetches, so it costs no extra query.
     """
     filters = parse_filters(where, option="--where")
     any_filters = parse_filters(
@@ -771,7 +839,11 @@ def find(
                 "the search query must not be empty; pass a QUERY or at least "
                 "one --where or --where-any filter"
             )
-        return _rank(_filter_pass(ledger, filters, any_filters))
+        return _rank(
+            _filter_pass(
+                ledger, filters, any_filters, available_only=available_only
+            )
+        )
 
     rewrites = [] if regex else ledger.config.find.rewrites_for(text)
     if not rewrites:
@@ -782,6 +854,7 @@ def find(
                 regex=regex,
                 filters=filters,
                 any_filters=any_filters,
+                available_only=available_only,
             )
         )
     if with_rewrite:
@@ -797,11 +870,17 @@ def find(
             regex=False,
             filters=filters,
             any_filters=any_filters,
+            available_only=available_only,
         )
         return _merge_rewrites(groups[0], rewrites, groups[1:])
 
     results = search(
-        ledger, text, regex=regex, filters=filters, any_filters=any_filters
+        ledger,
+        text,
+        regex=regex,
+        filters=filters,
+        any_filters=any_filters,
+        available_only=available_only,
     )
     if results:
         return _rank(results)
@@ -814,6 +893,7 @@ def find(
         regex=False,
         filters=filters,
         any_filters=any_filters,
+        available_only=available_only,
     )
     for rewrite, hits in zip(rewrites, groups):
         if hits:
@@ -866,6 +946,7 @@ def _search_pass(
     regex: bool,
     filters: tuple[Filter, ...],
     any_filters: tuple[Filter, ...] = (),
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Build, fetch and enrich one search; the hits are sorted but unranked."""
     return _search_many(
@@ -874,6 +955,7 @@ def _search_pass(
         regex=regex,
         filters=filters,
         any_filters=any_filters,
+        available_only=available_only,
     )[0]
 
 
@@ -884,6 +966,7 @@ def _search_many(
     regex: bool,
     filters: tuple[Filter, ...],
     any_filters: tuple[Filter, ...] = (),
+    available_only: bool = False,
 ) -> list[list[dict[str, Any]]]:
     """Search several literal queries in one batch; one hit list per query.
 
@@ -892,7 +975,9 @@ def _search_many(
     locations) are read once.  With one text this is exactly the pass behind
     :func:`search`; rewrites are only ever literal, so ``regex`` is never
     combined with more than one text.  ``filters`` is the AND group and
-    ``any_filters`` the OR group; both narrow every hit.
+    ``any_filters`` the OR group; both narrow every hit.  ``available_only``
+    narrows every hit list the same way :func:`search` does, without another
+    query: its predicate comes from the batch's own rows.
     """
     batch = _ReadBatch()
     scopes: list[tuple[str, list[tuple[str, list[str], list[str], int]]]] = []
@@ -918,7 +1003,7 @@ def _search_many(
         filters=filters,
         where_any=any_filters,
     )
-    maps = _IdentityMaps(fetched, batch.positions)
+    maps = _IdentityMaps(fetched, batch.positions, schema=ledger.schema)
     allowed = (
         _allowed_ids(fetched, batch.filter_groups)
         if filters or any_filters
@@ -934,6 +1019,7 @@ def _search_many(
             prefix=prefix,
             text=texts[index],
             regex=regex,
+            available_only=available_only,
         )
         for index, (prefix, scans) in enumerate(scopes)
     ]
@@ -949,6 +1035,7 @@ def _collect_hits(
     prefix: str,
     text: str,
     regex: bool,
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Build the enriched, sorted hits of one search from its batch result."""
     needle = text.lower()
@@ -1052,6 +1139,13 @@ def _collect_hits(
             in allowed
         }
 
+    if available_only:
+        candidates = {
+            key: candidate
+            for key, candidate in candidates.items()
+            if maps.is_available(candidate["object"], candidate["id"])
+        }
+
     if not candidates:
         return []
     return _enrich(fetched, candidates, maps)
@@ -1061,8 +1155,13 @@ def _filter_pass(
     ledger: Ledger,
     filters: tuple[Filter, ...],
     any_filters: tuple[Filter, ...] = (),
+    *,
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """List every object the filters match (the no-QUERY mode)."""
+    """List every object the filters match (the no-QUERY mode).
+
+    ``available_only`` applies the same in-stock predicate as :func:`search`.
+    """
     batch = _ReadBatch()
     _add_filter_statements(batch, ledger, filters, any_filters)
     batch.add_enrichment()
@@ -1074,7 +1173,7 @@ def _filter_pass(
     fetched = _fetch(
         ledger, batch, filters=filters, where_any=any_filters
     )
-    maps = _IdentityMaps(fetched, batch.positions)
+    maps = _IdentityMaps(fetched, batch.positions, schema=ledger.schema)
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
     for object_type, kind_name, index in batch.filter_groups:
         for row in fetched[index]:
@@ -1092,6 +1191,12 @@ def _filter_pass(
                 "score": FILTER_SCORE,
                 "match": FILTER_MATCH,
             }
+    if available_only:
+        candidates = {
+            key: candidate
+            for key, candidate in candidates.items()
+            if maps.is_available(candidate["object"], candidate["id"])
+        }
     if not candidates:
         return []
     return _enrich(fetched, candidates, maps)

@@ -162,9 +162,10 @@ tm find 0506-2.1-01          # rewrite rules may map a handwritten handle to the
 tm find 0506-2.1-01 --with-rewrite   # also show every rule's hits below the original ones
 
 tm find -E '^pZET'           # regex: ids, aliases, names and kind text, case-insensitive
-tm find --where 'resistance=kan'              # list every object with that field (no aliquots)
+tm find --where 'resistance=kan'              # every object with that field; aliquots lack it
+tm find BL21 --available-only                 # only the hits an experiment can use now
 tm entity list --where 'name~(?i)^pzet'       # filter one object type by one column
-tm stock list --where 'strain~BL21' --where 'medium=LB'   # filters AND; active stocks (--all for every status)
+tm stock list --where 'strain~BL21' --where 'medium=LB'   # filters AND (all stocks; --available-only for active)
 tm stock list --where 'od600>=2'              # ordered comparison: OD 2 or more
 tm entity list --where 'name!~GFP'            # negation: every name without GFP
 # AND a (B or C): every --where and only one OR group of --where-any
@@ -180,8 +181,9 @@ such as `'od600>=2'` compares numbers, dates and text in order. `field!=` (no va
 `--where-any` is the one OR group: a row must match one of its alternatives AND every `--where`, and
 a field may repeat there (`--where-any 'resistance=kan' --where-any 'resistance=amp'`). The same
 filters work on `tm entity|stock|box|aliquot list`; `tm find --where` and `tm find --where-any` span
-every object type and exclude aliquots. `tm stock list` shows active stocks by default — add `--all`
-for every status. On `tm aliquot list` the ordered comparisons are typed (`seq` numeric, `quantity`
+every object type — aliquots take part with their own columns, and a field they lack drops them.
+`tm stock list` returns every stock by default — add `--available-only` for the active ones. On
+`tm aliquot list` the ordered comparisons are typed (`seq` numeric, `quantity`
 decimal, `created_at` ISO date/datetime) while `=`/`!=` keep comparing the raw text, and
 `stock_notes` filters the owning stock's note:
 
@@ -210,16 +212,20 @@ lists each location.
 To enumerate instead of search — what is available, and where everything is:
 
 ```sh
-tm aliquot list                      # every in-stock tube (the "what can an experiment use" view)
-tm aliquot list 1226FP01             # one stock's available tubes
+tm aliquot list                      # every tube, all statuses (the full inventory)
+tm aliquot list --available-only     # the tubes an experiment can use now
+tm aliquot list 1226FP01             # one stock's tubes
+tm aliquot list 1226FP01 --available-only   # one stock's available tubes
 tm aliquot list --box FR-1           # everything in the freezer, nested boxes included
 tm aliquot list --not-in-stock       # the missing + consumed audit (there is no `thawed` status)
-tm aliquot list --status missing     # one status (an explicit status leaves the shelf view)
+tm aliquot list --status missing     # one status
 ```
 
-A list is the availability view, not the history: `tm aliquot list` hides the tubes that left stock
-unless `--all` or an explicit `--status` names them. Use `find` when you have a handle and want its
-location; use `list` when you want a set.
+A list returns every record by default; `--available-only` is the availability view
+(`tm aliquot list --available-only` = the tubes an experiment can use, `tm stock list
+--available-only` = the active stocks, `tm entity list --available-only` = entities with at least
+one in-stock tube). Use `find` when you have a handle and want its location; use `list` when you
+want a set.
 
 ## 6. Audit
 

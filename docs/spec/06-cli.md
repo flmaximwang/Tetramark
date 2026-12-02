@@ -86,14 +86,14 @@ tm skill version [NAME] [--file PATH] [--json]   # skill stamp vs tm --version (
 
 # Inventory: entity, stock, aliquot, box, parent, child
 tm entity add KIND --set field=value ... [--name N] [--alias A]
-tm entity show ID|ALIAS ; tm entity list [KIND] [--where FILTER ...] [--where-any FILTER ...] ; tm entity edit ID --set f=v
+tm entity show ID|ALIAS ; tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] ; tm entity edit ID --set f=v
 tm entity note ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; one commit
 tm entity rename ID|ALIAS NEW_NAME          # old name kept as an alias; one commit
 tm entity purge ID|ALIAS                    # hard delete, explicit only; one commit
 tm stock add KIND --entity ID|ALIAS --set f=v [--parent STOCK] [--source-aliquot ALQ]
                  [--aliquots N] [--status S] [--box NAME --slot A1 [--slot A2 ...]]
                  [--quantity 500 --unit ml]
-tm stock show|list|edit ...                 # list [KIND] [--all] [--where FILTER ...] [--where-any FILTER ...]
+tm stock show|list|edit ...                 # list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
 tm stock note REF [TEXT] [--append] [--clear]   # notes in $VISUAL/$EDITOR; TEXT only with --append; one commit
 tm stock renumber [--id NEW | --auto | --map PATH] [--json] [REF ...]
                  # legacy id → strategy-shaped id(s); old ids stay as aliases; one commit
@@ -102,8 +102,8 @@ tm stock aliquot STOCK AMOUNT UNIT [--count N] [--status S] [--box NAME --slot S
 tm aliquot add STOCK [--count N] [--status S] [--box NAME --slot S ...] [--quantity Q --unit U]
 tm aliquot show ALQ                          # one tube: status, quantity, stock, box path, events
 tm aliquot edit ALQ --set field=value ... [-m MSG]   # correct quantity/unit/created_at; one edit event, one commit
-tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--all | --not-in-stock]
-                [--where FILTER ...] [--where-any FILTER ...]   # in-stock shelf view; --all/--status widen
+tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock]
+                [--where FILTER ...] [--where-any FILTER ...]   # every status by default; --available-only/--status narrow
 tm aliquot move ALQ --box NAME [--slot S] [--status S] -m MSG   # MSG required
 tm aliquot use ALQ [AMOUNT UNIT] -m MSG [--yes]  # no amount/unit = use everything left
 tm aliquot use ALQ --revert-last -m MSG [--yes]
@@ -122,7 +122,7 @@ tm parent REF_A [REF_B] [--set] [--clear] [--via FIELD] [--slot S]   # read A's 
 tm child REF_B [REF_A] [--set] [--via FIELD] [--slot S]              # read B's children or the same relation; --set: the same write stated inversely (§6.7)
 
 # Lookup: find, alias, history, lineage
-tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite]   # §6.4: id → alias → name/text; regex; filters; rewrites
+tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--available-only]   # §6.4: id → alias → name/text; regex; filters; rewrites
 tm alias add OBJ_TYPE REF ALIAS ; tm alias remove ...   # REF: id, alias or unique id prefix; a box also by its name
 tm history ID               # aliquot_event + dolt_log entries touching the object
 tm lineage ID [--up | --down] [--depth N] [--json] [--format text|dot]   # descent graph (see below)
@@ -364,11 +364,13 @@ show carries events only. A tube that is not in stock has `box_id`, `slot` and `
 stock kind's own fields stay in `tm stock show`. The command is read-only and changes no ledger
 format — `spec_version` is untouched.
 
-`tm aliquot list` enumerates tubes. With no filter it prints the tubes an experiment can use — the
-aliquots whose status is `stored` (§1.1) — not the whole history, because a list answers "what is
-available"; `--all` adds every status and `--not-in-stock` shows only the complement (the
-missing/consumed audit). An explicit `--status S` (repeatable, OR) is already a deliberate
-choice, so it turns the implicit in-stock scope off; combined with `--not-in-stock` it intersects.
+`tm aliquot list` enumerates tubes. With no filter it prints every tube, whatever its status
+(§1.1); `--available-only` narrows the list to the `in_stock` aliquots (the owning stock kind's
+in-stock status set), and `--not-in-stock` shows only the complement (the missing/consumed audit).
+An explicit `--status S` (repeatable, OR) narrows the listing to those statuses by itself; combined
+with `--available-only` it computes the intersection (so `--available-only --status pending` is
+empty for a kind whose `pending` is not in stock), and combined with `--not-in-stock` it
+intersects too. `--available-only` and `--not-in-stock` are mutually exclusive.
 `STOCK` (one stock id or alias; the incomplete-id rule applies) limits the listing to one stock and
 never follows child stocks; `--kind` limits it to a stock kind; `--box` takes a box name/id/alias
 and includes the box plus every box nested inside it. `--where FILTER` (repeatable, AND) and
@@ -387,7 +389,7 @@ datetime (a date means its midnight) and the other columns compare in the databa
 order; a non-numeric ordered value for `seq`/`quantity` is a usage error naming the filter. The
 Python API takes the same two groups as `where=` / `where_any=` (a mapping is equality only, with
 `None`/`''` meaning "is empty"; a list of strings takes every operator). The groups only narrow the
-rows: `--all`/`--not-in-stock`/`--status`/`--kind`/`--box` decide the scope and apply unchanged.
+rows: `--available-only`/`--not-in-stock`/`--status`/`--kind`/`--box` decide the scope and apply unchanged.
 The table and CSV print the narrow rows `id stock_kind status quantity unit label path
 stock_notes` (`path` is empty when the tube is not in stock). The table header for the last column
 is `*notes` (no space, so the column keeps its width) and the cell is the shared notes preview —
@@ -540,15 +542,18 @@ portability     no warnings
   several objects is a usage error (exit 2) that names the candidates, so nothing is picked silently.
 - Aliquot IDs: `<stock_id>.<seq>`, seq = max+1 within the stock.
 
-**A list verb defaults to what is available.** When the object has an availability notion, its
-`list` prints what can be used now, not the whole history. `tm aliquot list` hides the tubes that
-left stock unless `--all` or an explicit `--status` names them. `tm stock list` prints only the
-stocks whose derived status is `active` (at least one aliquot in stock) unless `--all`; `--all` adds
-the `empty` and `depleted` stocks. `status` is a derived view column, **not** a `--where` field:
+**A list verb returns every record by default.** `tm entity list`, `tm stock list`,
+`tm aliquot list` and `tm box list` print all rows unless a scope option narrows them; the
+availability notion appears only when you ask for it with `--available-only`. `tm aliquot list
+--available-only` keeps the `in_stock` tubes (the owning stock kind's in-stock status set);
+`tm stock list --available-only` keeps the `active` stocks (at least one aliquot in stock);
+`tm entity list --available-only` keeps the entities with at least one `in_stock` aliquot
+(equivalently at least one `active` stock). `tm box list` has no `--available-only`: containers
+are not consumables. `status` is a derived view column, **not** a `--where` field:
 `tm stock list --where 'status=active'` is the unknown-field usage error (exit 2), with or without
-`--all`. The Python API mirrors the CLI — `ledger.stocks.ls(all_statuses=False)` is the default
-scope and `all_statuses=True` is `--all`. The entity and box lists have no availability notion and
-keep printing every row.
+`--available-only`. The Python API mirrors the CLI — `ledger.entities.ls(available_only=False)`,
+`ledger.stocks.ls(available_only=False)` and `ledger.aliquots.ls(available_only=False)` list every
+row; `available_only=True` is `--available-only`.
 
 List tables abbreviate uuid ids the way git abbreviates hashes: `tm entity list` and `tm stock list`
 print the shortest **unique** prefix of at least 8 characters (ids that share the first 8 grow
@@ -571,13 +576,15 @@ wide character or combining sequence — with `…` appended when cut. When N fu
 follow, ` (+N lines)` is appended; blank lines are not counted. A `None`, empty or all-blank note
 prints an empty cell.
 
-- `tm entity list` prints `id kind name stocks_available aliquots_in_stock notes`. `stocks_available`
-  is the number of the entity's stocks whose derived status is `active` (at least one aliquot in
-  stock); depleted and empty stocks are not counted. `aliquots_in_stock` sums the in-stock aliquots
-  of all the entity's stocks. Both are `0` for an entity without stocks.
-- `tm stock list` prints `id kind entity_id entity_name aliquots_in_stock status notes`. By default
-  it lists only the `active` rows (at least one aliquot in stock); `--all` adds the `empty` and
-  `depleted` rows, with the same columns. `entity_name` is the owning design's name. `status` is
+- `tm entity list` prints `id kind name stocks_available aliquots_in_stock notes` and lists every
+  entity by default; `--available-only` keeps only the entities with at least one `in_stock`
+  aliquot. `stocks_available` is the number of the entity's stocks whose derived status is `active`
+  (at least one aliquot in stock); depleted and empty stocks are not counted.
+  `aliquots_in_stock` sums the in-stock aliquots of all the entity's stocks. Both are `0` for an
+  entity without stocks.
+- `tm stock list` prints `id kind entity_id entity_name aliquots_in_stock status notes` and lists
+  every stock by default; `--available-only` keeps only the `active` rows (at least one aliquot in
+  stock), with the same columns. `entity_name` is the owning design's name. `status` is
   derived from the aliquots: `empty` when the stock has none, `active` when at least one aliquot is
   in stock, and `depleted` when it has aliquots but none of them is in stock (a tube that was never
   placed in a box is not in stock either).
@@ -827,8 +834,8 @@ A computed kind column is accepted by `~` and `!~` as described above; view-deri
 the unknown-field usage error above. When a field is declared by only some of the kinds being listed,
 only those kinds are read: a kind without **every** filtered field contributes no rows rather than
 ignoring the filter (`tm stock list --where 'induction=iptg'` reads the stock kinds that declare
-`induction` and not the others; like every `tm stock list`, it shows active stocks, so add `--all`
-for every status). On `tm find` the valid set is wider — the core columns of entity,
+`induction` and not the others; like every `tm stock list`, it returns every stock, so add
+`--available-only` for the active ones). On `tm find` the valid set is wider — the core columns of entity,
 stock and box, the fields of every entity/stock/box kind and the aliquot allowlist above plus
 `status` — and a filtered field that only some kinds or the aliquots have simply excludes the others
 from the result (`kind` therefore leaves aliquots out, and `seq` leaves out every kind that does not
@@ -860,8 +867,14 @@ one), a field combination no kind can express (nothing compiles the patterns, so
 (`~` or `!~`) is probed once up front), and an `=` or `!=` filter on a kind `ref` (the alias may be
 resolved). A listing that matches nothing prints `(none)` (an empty list in JSON) and exits 0.
 
-`tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite]`
-searches the whole ledger. Without `-E`, `QUERY`
+`tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--available-only]`
+searches the whole ledger. Every hit carries a `location`: an aliquot in a `grid` or `named` box
+reads `box_path:slot` (the path down the nesting, `Freezer-1/Shelf-2/Box:A3`) and one in a
+`slotless` box reads the bare `box_path` (`Freezer/Shelf/Bag`), exactly what `tm aliquot show`,
+`tm aliquot list` and `tm stock show` print. A stock's `location` is the sorted, distinct set of its
+aliquots' locations and an entity's is the same over every descendant tube; an unplaced or
+out-of-stock aliquot has a blank location and contributes nothing to those aggregates; a box shows
+its own path. Without `-E`, `QUERY`
 is a literal search: ids are matched exactly and case-sensitively, while aliases, names and
 `string`/`text` kind fields are matched case-insensitively by exact, prefix and substring text, with
 `%` and `_` as ordinary characters. The tiers are exact id, exact alias, exact name, name prefix,
@@ -900,6 +913,15 @@ search that finds nothing exits 1: `no match for '<QUERY>'`, or — when only fi
 --where/--where-any filters` once `--where-any` is given; filter syntax/field errors and an invalid
 `-E` pattern exit 2.
 
+`--available-only` (no short flag; Python `available_only=False`) narrows the hits to what an
+experiment can use now. Without it every match is shown. With it, `tm find` keeps the `in_stock`
+aliquots (per the owning stock kind's status set), the `active` stocks (at least one `in_stock`
+aliquot), the entities with at least one `in_stock` aliquot, and always every `box` (containers are
+not consumables, so a box hit survives even when nothing inside it is available). It still requires
+a `QUERY` or a `--where`/`--where-any` filter — availability alone is not a search — and it applies
+to the original search, the zero-hit rewrite fallback and `--with-rewrite` alike (a rewrite hit is
+kept only when the object is available).
+
 **`find.rewrites` rules.** A ledger may declare rewrite rules for literal `tm find` queries in
 `ledger.yaml` (`find.rewrites`, §1.2): each rule has a unique `name`, a Python `re` `pattern` matched
 against the whole trimmed `QUERY` with `re.fullmatch`, and a `replacement` expanded with
@@ -929,10 +951,13 @@ exit-1 message stays `no match for '<QUERY>'` and appends `(also tried: '<REWRIT
 ...)` when rules produced rewrites.
 
 The Python API mirrors the CLI: `ledger.find(query=None, *, regex=False, where=(), where_any=(),
-with_rewrite=False)`, `ledger.entities.ls(kind=None, *, where=(), where_any=())`,
-`ledger.stocks.ls(kind=None, *, where=(), where_any=(), all_statuses=False)` and
-`ledger.boxes.ls(...)`; the stock default lists only active stocks, exactly like the CLI, and
-`all_statuses=True` is `--all`. A `where`/`where_any` **mapping** is equality
+with_rewrite=False, available_only=False)`, `ledger.entities.ls(kind=None, *, where=(), where_any=(),
+available_only=False)`, `ledger.stocks.ls(kind=None, *, where=(), where_any=(),
+available_only=False)`, `ledger.aliquots.ls(..., available_only=False)` and
+`ledger.boxes.ls(...)`; every list returns all rows by default, exactly like the CLI, and
+`available_only=True` is `--available-only` (`ledger.find` and `ops.find.find` / `ops.find.search`
+take the same flag; `ledger.boxes.ls` has no equivalent because boxes have no availability). A
+`where`/`where_any` **mapping** is equality
 only (`where={"name": "pUC19"}`): its key is the field and its value is the value, so an operator is
 never parsed from either (`{"name": "pUC19~x"}` compares the text `pUC19~x`), and a `None` or `""`
 value still means "the field is empty". A list of strings accepts every operator

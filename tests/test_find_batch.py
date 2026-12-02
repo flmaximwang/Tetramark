@@ -168,3 +168,51 @@ def test_find_rewrites_ride_in_the_same_batch(
     assert len(query_many_calls) == 2, (
         f"the rewrite fallback issued {len(query_many_calls)} query_many calls"
     )
+
+
+def test_available_only_adds_no_query_round_trip(
+    find_ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Availability is derived from the rows the batch already fetched."""
+    ledger = find_ledger
+    item = add_item(ledger, "available")
+    ledger.boxes.add("grid96", "BATCHBOX")
+    stock = ledger.stocks.add(
+        "lot",
+        entity=item["id"],
+        values={"supplier": "acme"},
+        box="BATCHBOX",
+        slots=("A1",),
+    )
+    ledger.aliases.add("entity", item["id"], "AVAIL")
+    ledger.aliases.add("stock", stock["id"], "AVAIL")
+    ledger.aliases.add("aliquot", stock["aliquots"][0], "AVAIL")
+
+    query_many_calls: list[list[tuple[str, Any]]] = []
+    invoke_calls: list[str] = []
+    original_query_many = EmbeddedDriver.query_many
+    original_invoke = EmbeddedDriver._invoke
+
+    def counted_query_many(
+        self: EmbeddedDriver, statements: list[tuple[str, Any]]
+    ) -> list[list[dict[str, Any]]]:
+        query_many_calls.append(list(statements))
+        return original_query_many(self, statements)
+
+    def counted_invoke(
+        self: EmbeddedDriver, sql: str, result_format: str
+    ) -> str:
+        invoke_calls.append(result_format)
+        return original_invoke(self, sql, result_format)
+
+    monkeypatch.setattr(EmbeddedDriver, "query_many", counted_query_many)
+    monkeypatch.setattr(EmbeddedDriver, "_invoke", counted_invoke)
+
+    results = ledger.find("AVAIL", available_only=True)
+
+    # All three available rows survive; the filter never asked the database.
+    assert [row["object"] for row in results] == ["entity", "stock", "aliquot"]
+    assert len(query_many_calls) == 1, (
+        f"--available-only issued {len(query_many_calls)} query_many calls"
+    )
+    assert_single_read_process(invoke_calls)

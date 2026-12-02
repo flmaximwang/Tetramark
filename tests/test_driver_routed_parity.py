@@ -511,7 +511,7 @@ def test_stock_list_integer_columns_with_a_live_cached_server(
     try:
         entity = ledger.entities.add("plasmid", name="pUC19")
         ledger.stocks.add("plasmid_prep", entity=entity["id"], aliquots=2)
-        local = ledger.stocks.ls(all_statuses=True)
+        local = ledger.stocks.ls()
     finally:
         ledger.close()
     assert local, "the fixture stock was not listed"
@@ -535,9 +535,9 @@ def test_stock_list_integer_columns_with_a_live_cached_server(
         )
         try:
             assert_identical(
-                local, routed_ledger.stocks.ls(all_statuses=True), "routed stocks.ls"
+                local, routed_ledger.stocks.ls(), "routed stocks.ls"
             )
-            assert type(routed_ledger.stocks.ls(all_statuses=True)[0]["aliquots_total"]) is int
+            assert type(routed_ledger.stocks.ls()[0]["aliquots_total"]) is int
         finally:
             routed_ledger.close()
     finally:
@@ -547,7 +547,7 @@ def test_stock_list_integer_columns_with_a_live_cached_server(
         root / "ledger", env={**env, "TETRAMARK_DRIVER": "embedded"}
     )
     try:
-        rows = after.stocks.ls(all_statuses=True)
+        rows = after.stocks.ls()
         assert_identical(local, rows, "after shutdown_all_servers")
         assert type(rows[0]["aliquots_total"]) is int
     finally:

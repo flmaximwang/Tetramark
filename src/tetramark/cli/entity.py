@@ -103,12 +103,24 @@ def list_entities_command(
         "with every --where. Same syntax and operators as --where; a field "
         "may repeat here, e.g. 'resistance=kan' or 'resistance=amp'.",
     ),
+    available_only: bool = typer.Option(
+        False,
+        "--available-only",
+        help="Only entities with at least one aliquot in stock.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
-    """List entities (optionally one kind and/or filtered)."""
+    """List entities: every entity by default; --available-only keeps the ones
+    with at least one aliquot in stock.  Optionally one kind and/or filtered.
+    """
     ledger = resolve_ledger(ctx)
     try:
-        rows = ledger.entities.ls(kind, where=where, where_any=where_any)
+        rows = ledger.entities.ls(
+            kind,
+            where=where,
+            where_any=where_any,
+            available_only=available_only,
+        )
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),

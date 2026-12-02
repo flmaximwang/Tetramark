@@ -2001,9 +2001,26 @@ def list_entities(
     *,
     where: Iterable[str] | Mapping[str, Any] | None = (),
     where_any: Iterable[str] | Mapping[str, Any] | None = (),
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
+    """List entities; every one of them unless ``available_only``.
+
+    ``available_only`` keeps the entities that have at least one tube in
+    stock - equivalently at least one ``active`` stock.  It is a predicate on
+    the ``v_stock_status`` view, so it stays in the same single batched read
+    and follows each stock kind's schema-defined status set (a kind whose
+    in-stock statuses are not the default ``stored`` still counts).
+    """
     # The stock counts ride in the same batch as the per-kind listings, so the
     # per-entity aggregate costs no extra round trip.
+    available_scope = (
+        (
+            f"{_quote('id')} IN (SELECT {_quote('entity_id')} "
+            f"FROM {_quote('v_stock_status')} WHERE {_quote('status')} = 'active')",
+        )
+        if available_only
+        else ()
+    )
     records, extra = _list_records(
         ledger,
         "entity",
@@ -2011,6 +2028,7 @@ def list_entities(
         where,
         where_any=where_any,
         extra=[(_ENTITY_STOCK_COUNTS_SQL, None)],
+        extra_conditions=available_scope,
     )
     counts = {str(row["entity_id"]): row for row in extra[0]}
     for record in records:
@@ -2521,18 +2539,19 @@ def list_stocks(
     *,
     where: Iterable[str] | Mapping[str, Any] | None = (),
     where_any: Iterable[str] | Mapping[str, Any] | None = (),
-    all_statuses: bool = False,
+    available_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """List stocks; by default only the ones with an aliquot in stock.
+    """List stocks; every derived status unless ``available_only``.
 
-    A list answers the question a session starts with - which stocks can an
-    experiment use - so stocks that are ``empty`` (no aliquots) or ``depleted``
-    (every aliquot left stock) are hidden unless asked for.  ``all_statuses``
-    shows every status; ``status`` stays out of ``--where`` because it is
-    derived from the aliquots (``tm aliquot list`` owns the status
-    vocabulary).  ``where`` is the AND group and ``where_any`` the one OR
-    group; both filter the stock core and kind columns exactly as the other
-    lists do.
+    A stock's ``status`` is derived from its aliquots: ``empty`` (no
+    aliquots), ``active`` (at least one aliquot in stock) or ``depleted``
+    (every aliquot left stock).  The listing returns all three by default;
+    ``available_only`` keeps only the ``active`` rows, answering the question
+    a session starts with - which stocks can an experiment use.  ``status``
+    stays out of ``--where`` because it is derived from the aliquots
+    (``tm aliquot list`` owns the status vocabulary).  ``where`` is the AND
+    group and ``where_any`` the one OR group; both filter the stock core and
+    kind columns exactly as the other lists do.
 
     The scope is a predicate on the ``v_stock_<kind>`` view's derived
     ``status`` column, so it narrows the same single batched driver round trip
@@ -2540,9 +2559,7 @@ def list_stocks(
     are ordered by ``id`` within each kind, and a record has the same shape as
     :func:`show_stock` (``aliquots_in_stock`` is an int).
     """
-    # ``empty``/``depleted`` are the audit rows a session asks for explicitly;
-    # the default mirrors ``tm aliquot list``'s in-stock scope.
-    scope = () if all_statuses else (f"{_quote('status')} = 'active'",)
+    scope = (f"{_quote('status')} = 'active'",) if available_only else ()
     records, _ = _list_records(
         ledger,
         "stock",
@@ -5195,24 +5212,26 @@ def list_aliquots(
     box: str | None = None,
     statuses: str | Sequence[str] = (),
     in_stock: bool | None = None,
-    all_statuses: bool = False,
+    available_only: bool = False,
     where: Iterable[str] | Mapping[str, Any] | None = (),
     where_any: Iterable[str] | Mapping[str, Any] | None = (),
 ) -> list[dict[str, Any]]:
-    """List tubes; by default only the ones that are physically in stock.
+    """List tubes; every status unless a scope filter asks otherwise.
 
-    A list answers the question a session starts with - which tubes can an
-    experiment use - so tubes that left stock (consumed, missing, thawed, ...)
-    are hidden unless asked for.  ``all_statuses`` shows every status and
-    ``in_stock=False`` shows only the complement; an explicit ``statuses``
-    filter turns the implicit in-stock scope off, because naming a status is
-    already a deliberate choice.  Everything ANDs together:
+    Nothing is hidden by default: the listing shows every tube, whatever its
+    status (``stored``, ``consumed``, ``missing``, ``pending``, ...).
+    ``available_only`` keeps the tubes that are physically in stock and
+    ``in_stock=False`` keeps only the complement; an explicit ``statuses``
+    filter narrows the same listing (it ANDs with either scope, so
+    ``available_only`` plus ``statuses`` is their intersection).  The two
+    scopes are mutually exclusive, because every tube is exactly one of them.
+    Everything ANDs together:
 
     * ``stock``: one stock id or alias (the unique-prefix rule applies);
     * ``kind_name``: one stock kind (an aliquot has no kind of its own);
     * ``box``: a box name/id/alias plus every box nested inside it;
     * ``statuses``: the exact statuses to keep (an empty sequence leaves the
-      default in-stock scope in charge);
+      scope alone);
     * ``where``: the shared filter syntax on the aliquot core columns except
       ``status`` (that is what ``statuses`` is for) -- every operator of
       :mod:`tetramark.core.filters`, ANDed;
@@ -5235,10 +5254,9 @@ def list_aliquots(
     ``stock_id`` and then numeric ``seq``.  The rows and their aliases are
     read in one batched driver round trip.
     """
-    if all_statuses and in_stock is not None:
+    if available_only and in_stock is False:
         raise UsageError(
-            "--all and --not-in-stock cannot be combined (all_statuses "
-            "conflicts with an explicit in_stock filter)"
+            "--available-only and --not-in-stock cannot be combined"
         )
     # An empty ref is not a prefix of every id: the unique-prefix branch of
     # the SQL resolver would match the ledger's only stock/box, silently
@@ -5262,8 +5280,8 @@ def list_aliquots(
     )
     if "status" in filter_fields(filters) or "status" in filter_fields(any_filters):
         raise UsageError(
-            "filter the status with --status, not --where (the default scope "
-            "is in stock)"
+            "filter the status with --status, not --where (the listing "
+            "shows every status by default)"
         )
     check_fields(filters, _CORE_FILTERS["aliquot"], option="--where")
     check_fields(any_filters, _CORE_FILTERS["aliquot"], option="--where-any")
@@ -5286,16 +5304,12 @@ def list_aliquots(
             stock_row=stock_row,
         )
 
-    if all_statuses:
-        scope: str | None = None
-    elif in_stock is False:
-        scope = "not_in_stock"
-    elif in_stock is True:
+    if in_stock is False:
+        scope: str | None = "not_in_stock"
+    elif in_stock is True or available_only:
         scope = "in_stock"
-    elif normalised:
-        scope = None
     else:
-        scope = "in_stock"
+        scope = None
 
     conditions: list[str] = []
     params: list[Any] = []
@@ -6343,9 +6357,14 @@ class EntityOps:
         *,
         where: Iterable[str] | Mapping[str, Any] | None = (),
         where_any: Iterable[str] | Mapping[str, Any] | None = (),
+        available_only: bool = False,
     ) -> list[dict[str, Any]]:
         return list_entities(
-            self.ledger, kind, where=where, where_any=where_any
+            self.ledger,
+            kind,
+            where=where,
+            where_any=where_any,
+            available_only=available_only,
         )
 
 
@@ -6428,14 +6447,14 @@ class StockOps:
         *,
         where: Iterable[str] | Mapping[str, Any] | None = (),
         where_any: Iterable[str] | Mapping[str, Any] | None = (),
-        all_statuses: bool = False,
+        available_only: bool = False,
     ) -> list[dict[str, Any]]:
         return list_stocks(
             self.ledger,
             kind,
             where=where,
             where_any=where_any,
-            all_statuses=all_statuses,
+            available_only=available_only,
         )
 
 
@@ -6478,7 +6497,7 @@ class AliquotOps:
         box: str | None = None,
         status: str | Sequence[str] = (),
         in_stock: bool | None = None,
-        all_statuses: bool = False,
+        available_only: bool = False,
         where: Iterable[str] | Mapping[str, Any] | None = (),
         where_any: Iterable[str] | Mapping[str, Any] | None = (),
     ) -> list[dict[str, Any]]:
@@ -6489,7 +6508,7 @@ class AliquotOps:
             box=box,
             statuses=status,
             in_stock=in_stock,
-            all_statuses=all_statuses,
+            available_only=available_only,
             where=where,
             where_any=where_any,
         )

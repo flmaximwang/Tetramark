@@ -203,10 +203,10 @@ def show_stock_command(
 def list_stocks_command(
     ctx: typer.Context,
     kind: str | None = typer.Argument(None, help="Only this stock kind."),
-    all_flag: bool = typer.Option(
+    available_only: bool = typer.Option(
         False,
-        "--all",
-        help="Every stock, including empty and depleted ones.",
+        "--available-only",
+        help="Only active stocks (at least one aliquot in stock).",
     ),
     where: list[str] = typer.Option(
         [],
@@ -226,8 +226,8 @@ def list_stocks_command(
     ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
-    """List stocks: only active stocks (at least one aliquot in stock) by
-    default; --all adds empty and depleted stocks. `--where` ANDs, and
+    """List stocks: every stock by default, active or not; --available-only
+    keeps the active ones (at least one aliquot in stock). `--where` ANDs, and
     `--where-any` is one OR group ANDed with them.
     """
     ledger = resolve_ledger(ctx)
@@ -236,7 +236,7 @@ def list_stocks_command(
             kind,
             where=where,
             where_any=where_any,
-            all_statuses=all_flag,
+            available_only=available_only,
         )
         emit_read(
             rows,

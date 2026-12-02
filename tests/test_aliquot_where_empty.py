@@ -49,8 +49,8 @@ def listed_ids(ledger, *args: str) -> list[str]:
 def make_ledger(ledger_factory, name: str = "where-empty") -> dict[str, object]:
     """One unplaced tube per empty shape plus a fully placed stock.
 
-    The unplaced tubes are ``pending`` (not in stock), so the listing needs
-    ``--all`` or an explicit ``--status`` to include them.
+    The unplaced tubes are ``pending`` (not in stock); the default listing
+    shows every status, so they are listed without a scope flag.
     """
     ledger = ledger_factory([BASE], name=name, id_prefix="77")
     item = ledger.entities.add("item", name="alpha")
@@ -105,7 +105,7 @@ def test_aliquot_list_where_empty_text_fields(ledger_factory, cli_env: None) -> 
     ledger = data["ledger"]
 
     box_ids = listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "box_id=", "--json"
+        ledger, "aliquot", "list", "--where", "box_id=", "--json"
     )
     assert sorted(box_ids) == sorted(
         [
@@ -117,7 +117,7 @@ def test_aliquot_list_where_empty_text_fields(ledger_factory, cli_env: None) -> 
     )
 
     slot_ids = listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "slot=", "--json"
+        ledger, "aliquot", "list", "--where", "slot=", "--json"
     )
     assert sorted(slot_ids) == sorted(
         [
@@ -129,7 +129,7 @@ def test_aliquot_list_where_empty_text_fields(ledger_factory, cli_env: None) -> 
     )
 
     label_ids = listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "label=", "--json"
+        ledger, "aliquot", "list", "--where", "label=", "--json"
     )
     assert sorted(label_ids) == sorted(
         [
@@ -151,7 +151,7 @@ def test_aliquot_list_where_empty_quantity_never_matches_zero(
     ledger = data["ledger"]
 
     quantity_ids = listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "quantity=", "--json"
+        ledger, "aliquot", "list", "--where", "quantity=", "--json"
     )
     assert sorted(quantity_ids) == sorted(
         [data["null_box"], data["null_slot"], data["all_null"]]
@@ -161,7 +161,7 @@ def test_aliquot_list_where_empty_quantity_never_matches_zero(
     every = {
         row["id"]: row
         for row in json.loads(
-            read(ledger, "aliquot", "list", "--all", "--json").output
+            read(ledger, "aliquot", "list", "--json").output
         )
     }
     assert every[data["zero_quantity"]]["quantity"] == "0.000000"
@@ -175,18 +175,18 @@ def test_aliquot_list_where_none_mapping_means_empty(ledger_factory) -> None:
     by_none = [
         row["id"]
         for row in ledger.aliquots.ls(
-            all_statuses=True, where={"box_id": None}
+            where={"box_id": None}
         )
     ]
     by_empty = [
         row["id"]
         for row in ledger.aliquots.ls(
-            all_statuses=True, where={"box_id": ""}
+            where={"box_id": ""}
         )
     ]
     by_list = [
         row["id"]
-        for row in ledger.aliquots.ls(all_statuses=True, where=["box_id="])
+        for row in ledger.aliquots.ls(where=["box_id="])
     ]
     assert by_none == by_empty == by_list
     assert sorted(by_none) == sorted(
@@ -198,7 +198,7 @@ def test_aliquot_list_where_none_mapping_means_empty(ledger_factory) -> None:
         ]
     )
     # The literal text "None" is still exact, not the empty filter.
-    assert ledger.aliquots.ls(all_statuses=True, where={"box_id": "None"}) == []
+    assert ledger.aliquots.ls(where={"box_id": "None"}) == []
 
     with pytest.raises(UsageError, match="filter the status with --status"):
         ledger.aliquots.ls(where={"status": None})
@@ -279,10 +279,10 @@ def test_aliquot_list_where_none_and_whitespace_stay_exact(
     ledger = data["ledger"]
 
     assert listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "label=none", "--json"
+        ledger, "aliquot", "list", "--where", "label=none", "--json"
     ) == [data["literal_none"]]
     whitespace = listed_ids(
-        ledger, "aliquot", "list", "--all", "--where", "label=  ", "--json"
+        ledger, "aliquot", "list", "--where", "label=  ", "--json"
     )
     assert data["whitespace"] in whitespace
     assert data["placed_null"] not in whitespace

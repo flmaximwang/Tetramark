@@ -157,7 +157,7 @@ tm stock add bacterial_glycerol --entity p035 \
   --box WFL-12-01 --slot A1 --quantity 500 --unit ul
 
 tm aliquot show 1226L401.1           # the tube's <stock>.<seq> id, as `stock add` printed it
-tm aliquot list                      # the tubes an experiment can use (in stock by default)
+tm aliquot list                      # every tube; --available-only = the in-stock ones
 tm box show WFL-12-01
 tm find pZET035                      # id → alias → name/text, case-insensitive
 tm find -E '^pZET'                   # -E: case-insensitive ICU regex over the same places
@@ -176,10 +176,12 @@ tm --ledger ~/lab/lab101 find pZET035      # -l ~/lab/lab101 works too
 
 `aliquot show` prints one tube's status, quantity, the owning stock's note (the `* notes` row and
 its `* inherited from stock <id>` line), aliases, box path and event timeline (the id is
-the `<stock>.<seq>` that `stock add` printed), `aliquot list` prints the tubes an experiment can use
-(in stock by default; `--all` includes consumed, missing and other history), `box show` prints the
-grid, `find` resolves the alias and its box location, and `check` runs the generated Dolt tests
-(exit 0 when no non-info test fails). `find -E` searches with the database's ICU regex dialect, and
+the `<stock>.<seq>` that `stock add` printed), `aliquot list` prints every tube (`--available-only`
+keeps just the in-stock ones, the tubes an experiment can use), `box show` prints the grid, `find`
+resolves the alias and its box location (a slot-inclusive `Freezer/Shelf/Box:A1` path, or the bare
+box path for a slotless box; `--available-only` keeps just the usable hits), and `check` runs the
+generated Dolt tests (exit 0 when no non-info test fails). `find -E` searches with the database's
+ICU regex dialect, and
 `--where` filters the entity/stock/box/aliquot lists and `tm find` with `field=value` (exact),
 `field~pattern` (ICU regex), `field!=value`, `field!~pattern` or an ordered comparison such as
 `--where 'created_at>=2026-01-01'`; write the filter in single quotes, because `<`, `>` and `!` are
