@@ -5,6 +5,7 @@ from __future__ import annotations
 import typer
 
 from tetramark.cli.form_commands import run_add_form_command
+from tetramark.cli.list_columns import resolve_list_columns
 from tetramark.cli.messages import entity_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -14,9 +15,26 @@ from tetramark.cli.notes import (
 )
 from tetramark.cli.objects_common import emit_write
 from tetramark.cli.options import group, json_output, resolve_ledger, write_command
-from tetramark.cli.output import emit_read, output_format
+from tetramark.cli.output import emit_read, output_format, short_uuid_columns_for
+from tetramark.schema.ddl import CORE_COLUMNS
 
 entity_app = group("Entities: the abstract thing a stock is a batch of.")
+
+#: Default columns of ``tm entity list``; unchanged when neither column flag is
+#: passed.
+ENTITY_LIST_COLUMNS: tuple[str, ...] = (
+    "id",
+    "kind",
+    "name",
+    "stocks_available",
+    "aliquots_in_stock",
+    "notes",
+)
+
+#: List-row columns that are not kind fields but may still be shown.
+ENTITY_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
+    {"object", "stocks_available", "aliquots_in_stock", "aliases", "alias_list"}
+)
 
 
 @entity_app.command("add")
@@ -108,6 +126,18 @@ def list_entities_command(
         "--available-only",
         help="Only entities with at least one aliquot in stock.",
     ),
+    columns: list[str] = typer.Option(
+        [],
+        "--columns",
+        help="Add columns to the default set: a core column, a kind field, "
+        "`aliases` or `alias_list`; repeatable and comma-separated.",
+    ),
+    hide_columns: list[str] = typer.Option(
+        [],
+        "--hide-columns",
+        help="Hide default columns; repeatable and comma-separated. At least "
+        "one column stays visible.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List entities: every entity by default; --available-only keeps the ones
@@ -115,6 +145,16 @@ def list_entities_command(
     """
     ledger = resolve_ledger(ctx)
     try:
+        visible, customized = resolve_list_columns(
+            ledger,
+            object_type="entity",
+            kind_name=kind,
+            default=ENTITY_LIST_COLUMNS,
+            base_allowed=set(CORE_COLUMNS["entity"])
+            | ENTITY_LIST_COMPANION_COLUMNS,
+            columns=columns,
+            hide_columns=hide_columns,
+        )
         rows = ledger.entities.ls(
             kind,
             where=where,
@@ -124,15 +164,9 @@ def list_entities_command(
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),
-            columns=[
-                "id",
-                "kind",
-                "name",
-                "stocks_available",
-                "aliquots_in_stock",
-                "notes",
-            ],
-            short_uuid_columns=("id",),
+            columns=visible,
+            short_uuid_columns=short_uuid_columns_for(visible),
+            project_json=customized,
         )
     finally:
         ledger.close()

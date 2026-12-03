@@ -16,7 +16,7 @@ import csv
 import datetime as dt
 import io
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -32,6 +32,7 @@ from tetramark.errors import UsageError
 __all__ = [
     "FORMATS",
     "NOTES_COLUMNS",
+    "UUID_COLUMNS",
     "emit_payload",
     "emit_read",
     "emit_write",
@@ -39,6 +40,9 @@ __all__ = [
     "json_default",
     "notes_cell",
     "output_format",
+    "parse_column_names",
+    "resolve_columns",
+    "short_uuid_columns_for",
     "short_uuid_ids",
 ]
 
@@ -50,6 +54,21 @@ _UUID_IDS = UuidIds()
 
 #: Shortest uuid prefix shown by :func:`short_uuid_ids` (git-style short hash).
 SHORT_UUID_LENGTH = 8
+
+#: Columns that hold object ids and get unique short-prefix rendering in table
+#: mode (non-uuid ids such as datecodes, sequences and aliquot ids pass through
+#: unchanged).  JSON and CSV always keep the full ids.
+UUID_COLUMNS: frozenset[str] = frozenset(
+    {
+        "id",
+        "entity_id",
+        "parent_stock_id",
+        "source_aliquot_id",
+        "stock_id",
+        "box_id",
+        "parent_box_id",
+    }
+)
 
 #: Table columns that hold free-form notes and are shortened by
 #: :func:`notes_cell`.  Other commands can add a notes-like column to this set
@@ -224,6 +243,88 @@ def _dump(payload: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Column selection (--columns / --hide-columns)
+# ---------------------------------------------------------------------------
+
+
+def parse_column_names(raw: Sequence[str], *, option: str) -> list[str]:
+    """Parse repeatable and/or comma-separated column names, preserving order.
+
+    Whitespace around each name is stripped; empty entries or empty segments
+    (e.g. ``""`` or ``"a,,b"``) raise :class:`UsageError`.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        parts = str(item).split(",")
+        for part in parts:
+            name = part.strip()
+            if not name:
+                raise UsageError(f"{option}: empty column name in {item!r}")
+            if name not in seen:
+                seen.add(name)
+                names.append(name)
+    return names
+
+
+def resolve_columns(
+    default: Sequence[str],
+    *,
+    columns: Sequence[str] = (),
+    hide_columns: Sequence[str] = (),
+    allowed: Collection[str],
+) -> tuple[list[str], bool]:
+    """Resolve visible columns from ``default``, ``--columns`` and ``--hide-columns``.
+
+    Returns ``(visible_columns, customized)``, where ``customized`` is ``True``
+    when the caller supplied at least one ``--columns`` or ``--hide-columns``
+    entry (used by :func:`emit_read` to project ``--json`` output).
+    """
+    extra = parse_column_names(columns, option="--columns")
+    hidden = parse_column_names(hide_columns, option="--hide-columns")
+    customized = bool(extra or hidden)
+    if not customized:
+        return list(default), False
+
+    allowed_set = set(allowed) | set(default)
+    unknown_extra = [name for name in extra if name not in allowed_set]
+    if unknown_extra:
+        raise UsageError(
+            f"unknown column(s) for --columns: {', '.join(unknown_extra)}"
+        )
+    unknown_hidden = [name for name in hidden if name not in allowed_set]
+    if unknown_hidden:
+        raise UsageError(
+            f"unknown column(s) for --hide-columns: {', '.join(unknown_hidden)}"
+        )
+
+    hidden_set = set(hidden)
+    overlap = [name for name in extra if name in hidden_set]
+    if overlap:
+        raise UsageError(
+            f"cannot both show and hide column(s): {', '.join(overlap)}"
+        )
+
+    visible = [name for name in default if name not in hidden_set]
+    visible_set = set(visible)
+    for name in extra:
+        if name not in visible_set:
+            visible_set.add(name)
+            visible.append(name)
+
+    if not visible:
+        raise UsageError(
+            "cannot hide all columns; at least one column must remain visible"
+        )
+    return visible, True
+
+
+def short_uuid_columns_for(columns: Sequence[str]) -> tuple[str, ...]:
+    """Return the subset of ``columns`` that hold object ids for table shortening."""
+    return tuple(name for name in columns if name in UUID_COLUMNS)
+
+
+# ---------------------------------------------------------------------------
 # Public emitters
 # ---------------------------------------------------------------------------
 
@@ -244,6 +345,7 @@ def emit_read(
     empty: str = "(none)",
     short_uuid_columns: Sequence[str] = (),
     headers: Mapping[str, str] | None = None,
+    project_json: bool = False,
 ) -> None:
     """Print one record or a list of records in the requested format.
 
@@ -255,9 +357,21 @@ def emit_read(
     the aliquot list shows its ``stock_notes`` column as ``*notes``, while the
     CSV and JSON keep the plain field name.  The column *value* is always read
     from the record under the column's own name.
+
+    ``project_json`` projects each list record to ``columns`` when ``fmt ==
+    "json"`` (used when ``--columns`` or ``--hide-columns`` is passed).  When
+    ``False`` (the default), JSON keeps the complete record.
     """
     if fmt == "json":
-        _dump(data)
+        if project_json and columns is not None and not isinstance(data, dict):
+            _dump(
+                [
+                    {name: row.get(name) for name in columns}
+                    for row in data
+                ]
+            )
+        else:
+            _dump(data)
         return
 
     if isinstance(data, dict):

@@ -6,8 +6,14 @@ from __future__ import annotations
 import typer
 
 from tetramark.cli.options import resolve_ledger
-from tetramark.cli.output import emit_read, output_format
+from tetramark.cli.output import (
+    emit_read,
+    output_format,
+    resolve_columns,
+    short_uuid_columns_for,
+)
 from tetramark.errors import LedgerError
+from tetramark.ops.find import find_allowed_columns
 
 __all__ = ["find_command"]
 
@@ -61,11 +67,32 @@ def find_command(
         "and are always kept.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+    columns: list[str] = typer.Option(
+        [],
+        "--columns",
+        help="Extra columns to show, comma-separated; repeatable. Adds the "
+        "field to the default columns (a field the hit's type or kind lacks "
+        "stays blank); the extra fields cost one more batched read.",
+    ),
+    hide_columns: list[str] = typer.Option(
+        [],
+        "--hide-columns",
+        help="Columns to drop from the default set, comma-separated; "
+        "repeatable.",
+    ),
 ) -> None:
     """Find objects by id, alias, name, event message, kind text or filters."""
     text = "" if query is None else str(query).strip()
     ledger = resolve_ledger(ctx)
     try:
+        # Resolve the visible columns against the opened ledger first, so a
+        # typo fails before the search runs (exit 2, not an empty result).
+        visible, customized = resolve_columns(
+            FIND_COLUMNS,
+            columns=columns,
+            hide_columns=hide_columns,
+            allowed=find_allowed_columns(ledger),
+        )
         results = ledger.find(
             query,
             regex=regex,
@@ -73,6 +100,7 @@ def find_command(
             where_any=where_any,
             with_rewrite=with_rewrite,
             available_only=available_only,
+            extra_columns=visible,
         )
         # A miss names the rewrites that were tried; ``-E`` and a filter-only
         # listing never rewrite, and a failed rewrite is still worth reporting.
@@ -108,5 +136,7 @@ def find_command(
     emit_read(
         results,
         fmt=output_format(ctx, as_json),
-        columns=FIND_COLUMNS,
+        columns=visible,
+        short_uuid_columns=short_uuid_columns_for(visible),
+        project_json=customized,
     )

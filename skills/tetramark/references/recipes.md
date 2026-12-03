@@ -227,6 +227,22 @@ A list returns every record by default; `--available-only` is the availability v
 one in-stock tube). Use `find` when you have a handle and want its location; use `list` when you
 want a set.
 
+When the default columns are not what you need, add or drop them — the four `list` verbs and `find`
+take `--columns` and `--hide-columns`:
+
+```sh
+tm entity list --columns aliases,resistance     # extras go right of the remaining defaults
+tm aliquot list 1226FP01 --columns stock_id --hide-columns label,path
+tm find p035 --columns score,notes              # find's own extras, loaded only on request
+tm box list --json --hide-columns occupied      # --json projects to the same visible set
+```
+
+Both take one comma-separated list, repeated flags or both (duplicates drop, first-seen order wins);
+the visible set is the remaining defaults in default order, then the extras as requested. Names are
+the real fields — `stock_notes`, never the `*notes` header. An unknown or empty name, the same
+column in both options, and hiding every column are usage errors (exit 2), and nothing is written.
+Without either option `--json` still returns the complete record.
+
 ## 6. Audit
 
 ```sh

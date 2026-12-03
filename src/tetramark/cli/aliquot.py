@@ -19,7 +19,13 @@ from tetramark.cli.options import (
     target_branch,
     write_command,
 )
-from tetramark.cli.output import emit_read, output_format, short_uuid_ids
+from tetramark.cli.output import (
+    emit_read,
+    output_format,
+    resolve_columns,
+    short_uuid_columns_for,
+    short_uuid_ids,
+)
 from tetramark.cli.related import related_lines, without_related
 from tetramark.core import objects
 from tetramark.core.ledger import open as open_ledger
@@ -45,8 +51,8 @@ _TEXT_UUID_KEYS: tuple[str, ...] = ("stock_id", "entity_id", "box_id")
 
 #: The narrow columns ``tm aliquot list`` prints in table and CSV form; JSON
 #: keeps the full :func:`~tetramark.core.objects.show_aliquot` record.  The
-#: aliquot id is never shortened (spec §6), and the set holds no uuid-only
-#: column, so there is nothing else for the list to abbreviate.
+#: aliquot id is only shortened when the id strategy makes it a uuid (the
+#: default datecode ids pass through unchanged).
 #:
 #: ``stock_notes`` is the owning **stock's** note: an aliquot has no note of
 #: its own worth reading (it borrows the stock's), so every row repeats it.
@@ -61,6 +67,31 @@ ALIQUOT_LIST_COLUMNS: tuple[str, ...] = (
     "label",
     "path",
     "stock_notes",
+)
+
+#: Every column ``--columns``/``--hide-columns`` accepts on ``tm aliquot list``:
+#: the real record fields only.  The table header ``*notes`` is a display name,
+#: not a column, so asking for it is an unknown-column error.
+ALIQUOT_LIST_ALLOWED_COLUMNS: frozenset[str] = frozenset(
+    {
+        "id",
+        "stock_id",
+        "seq",
+        "status",
+        "quantity",
+        "unit",
+        "label",
+        "stock_notes",
+        "created_at",
+        "aliases",
+        "stock_kind",
+        "entity_id",
+        "box_id",
+        "slot",
+        "path",
+        "in_stock",
+        "object",
+    }
 )
 
 #: The human table headers that differ from the record's field name.  A ``*``
@@ -348,6 +379,18 @@ def list_aliquots_command(
         "may repeat here, e.g. 'label~^cl' or 'label~^ctl'. Filter status "
         "with --status.",
     ),
+    columns: list[str] = typer.Option(
+        [],
+        "--columns",
+        help="Add columns to the default set: a record field such as "
+        "`stock_id`, `aliases` or `in_stock`; repeatable and comma-separated.",
+    ),
+    hide_columns: list[str] = typer.Option(
+        [],
+        "--hide-columns",
+        help="Hide default columns; repeatable and comma-separated. At least "
+        "one column stays visible.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List tubes: every status by default.
@@ -363,10 +406,18 @@ def list_aliquots_command(
     note (the tube borrows it).  The table prints id, stock kind, status,
     quantity, unit, label, path and the stock's note as `*notes`; `--json`
     prints the same record `tm aliquot show` prints, without the events: a
-    list never reads a tube's event trail.
+    list never reads a tube's event trail.  `--columns` and `--hide-columns`
+    adjust the printed columns; they take the record's own field names
+    (`stock_notes`, not the table header `*notes`).
     """
     ledger = resolve_ledger(ctx)
     try:
+        visible, customized = resolve_columns(
+            ALIQUOT_LIST_COLUMNS,
+            columns=columns,
+            hide_columns=hide_columns,
+            allowed=ALIQUOT_LIST_ALLOWED_COLUMNS,
+        )
         rows = ledger.aliquots.ls(
             stock,
             kind=kind,
@@ -380,8 +431,10 @@ def list_aliquots_command(
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),
-            columns=list(ALIQUOT_LIST_COLUMNS),
+            columns=visible,
+            short_uuid_columns=short_uuid_columns_for(visible),
             headers=ALIQUOT_LIST_HEADERS,
+            project_json=customized,
         )
     finally:
         ledger.close()

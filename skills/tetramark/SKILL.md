@@ -3,7 +3,7 @@ name: tetramark
 description: Use when working with a Tetramark ledger or a lab sample ledger — finding where a tube is, registering a plasmid/strain/prep, adding or moving samples and boxes, consuming part of a pellet, auditing inventory, importing/exporting CSVs. Triggers include 台账, 样品, 盒, 冻存, 库存, 管, 分装.
 version: "0.8.57"
 spec: "06-cli"
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 > Tetramark 0.8.57 skill — if `tm --version` differs, use the copy at `tm skill path`.
@@ -58,7 +58,7 @@ one Dolt commit; every read is a normal `tm` command.
 | Fix a legacy / hand-made stock id | `tm stock renumber REF --id NEW` or `--auto` (old ids stay findable as aliases) |
 | See what is in a box, or move the box itself | `tm box show NAME` (grid) or `--json`; `tm box move NAME --in PARENT [--slot S]` |
 | Rename an entity or box, or edit an entity, stock or box | `tm entity\|box rename REF NEW_NAME` (old name stays findable as an alias); `tm entity\|stock\|box edit REF --set f=v` (notes + kind fields; a name is rename-only — `--set name=…` is refused); write a note in `$VISUAL`/`$EDITOR`, append or clear it with `tm entity\|stock\|box note REF` |
-| Find anywhere / filter by column | `tm find -E '^pZET'` (ICU regex: ids, aliases, names, kind text, aliquot event messages; `--available-only` keeps only usable hits) or `tm entity list --where 'name~(?i)^pzet'` / `tm find --where 'resistance!=amp'` (`=` exact, `!=` inequality, `~`/`!~` case-sensitive regex `(?i)`, ordered comparisons; `field=` empty, `field!=` filled in; `--where-any` is one OR group, e.g. `tm find --where-any 'resistance=kan' --where-any 'resistance=amp'`; the same operators serve `tm aliquot list` and `tm find` on aliquots, e.g. `tm aliquot list --where 'quantity>=100' --where-any 'label~^cl'`) |
+| Find anywhere / filter or choose columns | `tm find -E '^pZET'` (ICU regex: ids, aliases, names, kind text, aliquot event messages; `--available-only` keeps only usable hits) or `tm entity list --where 'name~(?i)^pzet'` / `tm find --where 'resistance!=amp'` (`=` exact, `!=` inequality, `~`/`!~` case-sensitive regex `(?i)`, ordered comparisons; `field=` empty, `field!=` filled in; `--where-any` is one OR group, e.g. `tm find --where-any 'resistance=kan' --where-any 'resistance=amp'`; the same operators serve `tm aliquot list` and `tm find` on aliquots, e.g. `tm aliquot list --where 'quantity>=100' --where-any 'label~^cl'`); add columns with `--columns`, drop them with `--hide-columns` (the four lists + `find`; comma-separated or repeated, extras after the remaining defaults, real field names — `stock_notes`, never `*notes`; `--json` projects once either is passed) |
 | What happened to an object | `tm history ID\|ALIAS\|BOX` |
 | Register an organism line and its colony, or record a cross / pedigree link | `tm entity add mouse_strain --name N` then `tm stock add mouse_cohort --entity N --box CAGE --quantity 1 --unit mouse`; `tm stock add fly_culture … --set dam=ALQ --set sire=ALQ` (refs to aliquots, `lineage: true`) |
 | Where material came from / what derives from it | `tm lineage ID [--up \| --down] [--depth N]` |
@@ -69,7 +69,7 @@ one Dolt commit; every read is a normal `tm` command.
 
 The **form** (`tm <obj> add-form`) is for people at a terminal; **agents use `add`** — no flags, refuses without a TTY.
 
-Full flags, filters and `tm find -E`: `references/commands.md`. Multi-step flows: `references/recipes.md`.
+Full flags, filters, column selection (`--columns`/`--hide-columns`) and `tm find -E`: `references/commands.md`. Multi-step flows: `references/recipes.md`.
 
 ## Short recipes
 

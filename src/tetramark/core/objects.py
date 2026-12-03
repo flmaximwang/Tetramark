@@ -1594,6 +1594,20 @@ def _add_alias_row(
 # ---------------------------------------------------------------------------
 
 
+def _alias_list_values(value: Any) -> list[str]:
+    """Split a generated view's ``alias_list`` column into an alias list.
+
+    The views aggregate an object's aliases as ``GROUP_CONCAT(... ORDER BY
+    alias SEPARATOR ';')`` (NULL when it has none), while ``show``,
+    ``aliquot list`` and ``tm find`` publish the list shape ``aliases``; the
+    object lists derive that same shape from the view column so one column
+    name means the same thing on every list.
+    """
+    if not isinstance(value, str) or not value:
+        return []
+    return value.split(";")
+
+
 def _list_records(
     ledger: Ledger,
     object_type: str,
@@ -1749,6 +1763,15 @@ def _list_records(
         for row in rows:
             record = dict(row)
             record["object"] = object_type
+            # ``alias_list`` is the view's ";"-joined, sorted alias text;
+            # ``aliases`` is the same data in the list shape ``show``,
+            # ``aliquot list`` and ``tm find`` publish, so ``--columns
+            # aliases`` reads one column type on every list.  A kind with its
+            # own domain field named ``aliases`` (``construct``) keeps its
+            # field: setdefault never overwrites the view's own column.
+            record.setdefault(
+                "aliases", _alias_list_values(record.get("alias_list"))
+            )
             records.append(record)
     return records, fetched[extra_start:]
 

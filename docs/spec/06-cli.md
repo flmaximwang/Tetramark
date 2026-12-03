@@ -86,7 +86,8 @@ tm skill version [NAME] [--file PATH] [--json]   # skill stamp vs tm --version (
 
 # Inventory: entity, stock, aliquot, box, parent, child
 tm entity add KIND --set field=value ... [--name N] [--alias A]
-tm entity show ID|ALIAS ; tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] ; tm entity edit ID --set f=v
+tm entity show ID|ALIAS ; tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
+                 [--columns NAMES ...] [--hide-columns NAMES ...] ; tm entity edit ID --set f=v
 tm entity note ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; one commit
 tm entity rename ID|ALIAS NEW_NAME          # old name kept as an alias; one commit
 tm entity purge ID|ALIAS                    # hard delete, explicit only; one commit
@@ -94,6 +95,7 @@ tm stock add KIND --entity ID|ALIAS --set f=v [--parent STOCK] [--source-aliquot
                  [--aliquots N] [--status S] [--box NAME --slot A1 [--slot A2 ...]]
                  [--quantity 500 --unit ml]
 tm stock show|list|edit ...                 # list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
+                                            #      [--columns NAMES ...] [--hide-columns NAMES ...]
 tm stock note REF [TEXT] [--append] [--clear]   # notes in $VISUAL/$EDITOR; TEXT only with --append; one commit
 tm stock renumber [--id NEW | --auto | --map PATH] [--json] [REF ...]
                  # legacy id → strategy-shaped id(s); old ids stay as aliases; one commit
@@ -103,7 +105,8 @@ tm aliquot add STOCK [--count N] [--status S] [--box NAME --slot S ...] [--quant
 tm aliquot show ALQ                          # one tube: status, quantity, stock, box path, events
 tm aliquot edit ALQ --set field=value ... [-m MSG]   # correct quantity/unit/created_at; one edit event, one commit
 tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock]
-                [--where FILTER ...] [--where-any FILTER ...]   # every status by default; --available-only/--status narrow
+                [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...]
+                # every status by default; --available-only/--status narrow
 tm aliquot move ALQ --box NAME [--slot S] [--status S] -m MSG   # MSG required
 tm aliquot use ALQ [AMOUNT UNIT] -m MSG [--yes]  # no amount/unit = use everything left
 tm aliquot use ALQ --revert-last -m MSG [--yes]
@@ -112,7 +115,7 @@ tm aliquot label ALQ LABEL [--replace]       # set label; --replace keeps the ol
 tm aliquot purge ALQ                                  # hard delete, explicit only
 tm box add KIND NAME [--in PARENT [--slot S]] [--set f=v ...]   # PARENT: a named or slotless box, never a grid
 tm box show NAME            # terminal grid / list; --json gives {id, box, kind, geometry, path, aliases, slots:[...]}
-tm box list [--where FILTER ...] [--where-any FILTER ...] ; tm box move NAME --in PARENT [--slot S]   # never into a grid box
+tm box list [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] ; tm box move NAME --in PARENT [--slot S]   # never into a grid box
 tm box rename NAME NEW_NAME   # old name kept as an alias; v_box_<old> → v_box_<new>; one commit
 tm box edit NAME [--set f=v ...]   # notes + the box kind's fields; name is rename-only; one commit; structural fields refused
 tm box note NAME|ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; box by name first; one commit
@@ -122,7 +125,7 @@ tm parent REF_A [REF_B] [--set] [--clear] [--via FIELD] [--slot S]   # read A's 
 tm child REF_B [REF_A] [--set] [--via FIELD] [--slot S]              # read B's children or the same relation; --set: the same write stated inversely (§6.7)
 
 # Lookup: find, alias, history, lineage
-tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--available-only]   # §6.4: id → alias → name/text; regex; filters; rewrites
+tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] [--available-only] [--columns NAMES ...] [--hide-columns NAMES ...]   # §6.4: id → alias → name/text; regex; filters; rewrites
 tm alias add OBJ_TYPE REF ALIAS ; tm alias remove ...   # REF: id, alias or unique id prefix; a box also by its name
 tm history ID               # aliquot_event + dolt_log entries touching the object
 tm lineage ID [--up | --down] [--depth N] [--json] [--format text|dot]   # descent graph (see below)
@@ -557,24 +560,26 @@ row; `available_only=True` is `--available-only`.
 
 List tables abbreviate uuid ids the way git abbreviates hashes: `tm entity list` and `tm stock list`
 print the shortest **unique** prefix of at least 8 characters (ids that share the first 8 grow
-together until they differ). `tm stock list` shortens both its `id` and its `entity_id` column when
-that value is a uuid id, so a ledger with a `uuid` stock strategy gets short stock ids too.
-`tm <object> show`, JSON and CSV always print the full 36-character id, so it remains the
-cross-command identifier, and datecode/sequence ids (`0826FP01`, `S00042`) and aliquot ids
-(`0826FP01.1`) are never shortened.
+together until they differ). Every uuid-bearing id column in a table is shortened that way — `id`,
+`entity_id`, `parent_stock_id`, `source_aliquot_id`, `stock_id`, `box_id` and `parent_box_id` —
+including a column a `--columns` adds (`tm stock list --columns parent_stock_id`); a value that is
+not a uuid id passes through unchanged, so datecode/sequence ids (`0826FP01`, `S00042`) and aliquot
+ids (`0826FP01.1`) are never shortened. `tm <object> show`, JSON and CSV always print the full
+36-character id, so it remains the cross-command identifier.
 
 **List table columns.** A list command's default table and its `--format csv` output print the same
-fixed, readable subset of the record; `--json` keeps the full record. The leading columns identify
-the row and the rest hold the values a person decides on, with long identifying values (an entity
-name) printed in full, never truncated. The trailing `notes` column is the one deliberate table-only
-shortening; `tm <object> show`, `--json` and `--format csv` keep the full note.
+fixed, readable subset of the record; `--json` keeps the full record unless the column options below
+are used. The leading columns identify the row and the rest hold the values a person decides on,
+with long identifying values (an entity name) printed in full, never truncated. The trailing `notes`
+column is the one deliberate table-only shortening; `tm <object> show`, `--json` and `--format csv`
+keep the full note.
 
-`notes` is the last column of all three list tables and is always shown. A note prints its first
-non-empty line, whitespace-stripped (leading blank lines are skipped), cut at 40 terminal cells when
-longer — measured with `rich.cells.cell_len`, so CJK and Greek text aligns, and never splitting a
-wide character or combining sequence — with `…` appended when cut. When N further non-empty lines
-follow, ` (+N lines)` is appended; blank lines are not counted. A `None`, empty or all-blank note
-prints an empty cell.
+`notes` is the last column of all three list tables and is shown unless `--hide-columns notes`. A
+note prints its first non-empty line, whitespace-stripped (leading blank lines are skipped), cut at
+40 terminal cells when longer — measured with `rich.cells.cell_len`, so CJK and Greek text aligns,
+and never splitting a wide character or combining sequence — with `…` appended when cut. When N
+further non-empty lines follow, ` (+N lines)` is appended; blank lines are not counted. A `None`,
+empty or all-blank note prints an empty cell.
 
 - `tm entity list` prints `id kind name stocks_available aliquots_in_stock notes` and lists every
   entity by default; `--available-only` keeps only the entities with at least one `in_stock`
@@ -594,6 +599,34 @@ prints an empty cell.
   rather than slots; the contents of nested boxes do not roll up into the parent. `capacity` is the
   number of slots times the kind's `slot_capacity` for `grid`/`named` geometry, the declared
   capacity for slotless geometry, and blank (`null` in JSON) when a slotless box is unlimited.
+
+**Choosing columns — `--columns` and `--hide-columns`.** The four list verbs (`tm entity list`,
+`tm stock list`, `tm aliquot list`, `tm box list`) and `tm find` take two repeatable options, with
+no short flags: `--columns NAMES` adds columns to the right of the defaults and `--hide-columns
+NAMES` removes default columns. Both take a comma-separated list, a repeated flag, or both —
+`--columns aliases,resistance` is `--columns aliases --columns resistance` — and duplicates
+collapse keeping the first-seen order. The visible set is the remaining default columns in their
+default order, then the added columns in the order they were requested. Naming an already-default
+column in `--columns`, or a valid non-default column in `--hide-columns`, is an idempotent no-op.
+The names are the record's real field names, never a table header: on `tm aliquot list` the
+borrowed note is `stock_notes`, not `*notes`. All five commands accept `aliases` (the sorted alias
+list `show` prints).
+
+Validation is strict: an unknown or empty column name, the same column in `--columns` and
+`--hide-columns`, and a `--hide-columns` that leaves zero columns are usage errors (exit 2), raised
+before the listing is read, and they write nothing.
+
+The valid set is the command's default columns plus the object's other **core** columns
+(`created_at`, and the core references such as `stock_id`/`seq`/`box_id`/`slot`/`entity_id` and the
+derived `in_stock` on `tm aliquot list`, `parent_box_id`/`parent_slot` on `tm box list`) and the
+fields the kinds in scope declare in the schema (a kind field is named by its real name:
+`resistance`, `sequence`, `marker`, …). `tm find` adds its own output fields as columns (below).
+
+`table` and `csv` print exactly the resolved set. `--json` keeps the complete record when neither
+option is given — backward compatible — and projects each object to the resolved set
+`(default - hide) + extra` as soon as either one is. In a multi-kind list or in `tm find`, a column
+that is valid for the command but belongs to another kind or object type renders empty in
+`table`/`csv` and `null` in projected JSON; the row is still listed.
 
 `tm box show` starts with `<name>  <kind>  id: <short>  path: ...`, where `<short>` is the
 first eight characters of the box UUID. JSON includes `id` as the full UUID; CSV keeps its
@@ -912,6 +945,20 @@ search that finds nothing exits 1: `no match for '<QUERY>'`, or — when only fi
 `no objects match the --where filters` for a `--where`-only invocation and `no objects match the
 --where/--where-any filters` once `--where-any` is given; filter syntax/field errors and an invalid
 `-E` pattern exit 2.
+
+**`tm find` columns.** `tm find` takes the same `--columns`/`--hide-columns` options as the lists
+(§6.2). Its default table is `rank object kind id summary location match`; the other fields every
+hit carries — `name`, `aliases`, `score` and `rewrite` — are columns too, so `--columns
+score,rewrite` shows what each hit's JSON already holds (`rewrite` is empty on a hit no rule
+produced). Beyond them the valid set is `notes`, the core columns of all four object types
+(`created_at`, `entity_id`, `parent_stock_id`, `source_aliquot_id`, `stock_id`, `seq`, `box_id`,
+`slot`, `parent_box_id`, `parent_slot`), the aliquot-only `quantity`, `unit`, `label`, `status`,
+`stock_notes`, `stock_kind`, `path` and `in_stock`, the generated stock-view columns (`entity_kind`,
+`entity_name`, `aliquots_total`, `quantity_in_stock`, …) and the kind fields of every entity, stock
+and box kind. The extra values are fetched **on demand**: a plain `tm find` loads none of them, and
+only a `--columns` that names one adds its read to the same batched `query_many` as the hits. A
+column a hit's kind or object type does not have renders empty in `table`/`csv` and `null` in
+projected JSON, exactly like a multi-kind list.
 
 `--available-only` (no short flag; Python `available_only=False`) narrows the hits to what an
 experiment can use now. Without it every match is shown. With it, `tm find` keeps the `in_stock`

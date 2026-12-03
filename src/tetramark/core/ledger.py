@@ -1573,6 +1573,7 @@ class Ledger:
         where_any: Iterable[str] | Mapping[str, Any] | None = (),
         with_rewrite: bool = False,
         available_only: bool = False,
+        extra_columns: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
         """Search ids, aliases, names, kind text and filter groups.
 
@@ -1585,7 +1586,10 @@ class Ledger:
         zero-hit fallback only); rewrite hits carry ``match == "<tier> via
         <rule>"`` and a ``rewrite`` object.  ``available_only`` keeps only
         in-stock aliquots, active stocks and entities that own one; boxes are
-        containers and always stay.
+        containers and always stay.  ``extra_columns`` names fields to fetch
+        on demand for the hits (the kind views, box kinds and aliquot join);
+        asking for at least one field outside those costs one more batched
+        read.
         """
         from tetramark.ops.find import find
 
@@ -1597,6 +1601,7 @@ class Ledger:
             where_any=where_any,
             with_rewrite=with_rewrite,
             available_only=available_only,
+            extra_columns=extra_columns,
         )
 
     def history(self, ref: str) -> dict[str, Any]:

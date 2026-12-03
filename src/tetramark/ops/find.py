@@ -88,7 +88,7 @@ from tetramark.core.objects import (
     status_is_in_stock,
 )
 from tetramark.errors import LedgerError, UsageError, try_find_hint
-from tetramark.schema.ddl import CORE_COLUMNS
+from tetramark.schema.ddl import CORE_COLUMNS, STOCK_VIEW_COLUMNS
 from tetramark.schema.model import FieldType, Kind, Rewrite
 
 if TYPE_CHECKING:  # pragma: no cover - import only for type checkers
@@ -96,10 +96,12 @@ if TYPE_CHECKING:  # pragma: no cover - import only for type checkers
     from tetramark.schema.model import EffectiveSchema
 
 __all__ = [
+    "FIND_BASE_COLUMNS",
     "OBJECT_ORDER",
     "RANKS",
     "REGEX_RANKS",
     "find",
+    "find_allowed_columns",
     "resolve_any",
     "search",
 ]
@@ -149,6 +151,54 @@ Where = Iterable[str] | Mapping[str, Any] | None
 #: Core aliquot columns available to ``--where`` / ``--where-any`` in ``tm find``.
 #: Includes ``status`` because ``tm find`` has no dedicated ``--status`` option.
 _FIND_ALIQUOT_FIELDS: frozenset[str] = _CORE_FILTERS["aliquot"] | {"status"}
+
+#: Columns every result row already carries, so asking for only these costs no
+#: extra SQL.  ``emit_read`` prints a base column even when it is not in the
+#: visible set (the record always holds it); ``--columns`` only *adds* fields.
+FIND_BASE_COLUMNS: frozenset[str] = frozenset(
+    {
+        "rank",
+        "object",
+        "kind",
+        "id",
+        "name",
+        "summary",
+        "location",
+        "aliases",
+        "match",
+        "score",
+        "rewrite",
+    }
+)
+
+#: Aliquot fields ``--columns`` can fetch on demand.  ``stock_notes`` and
+#: ``status`` come from the shared filter set; the rest are view/join values
+#: the plain hit does not carry (``in_stock`` is derived from ``status`` via
+#: the ledger schema's status set).
+_FIND_ALIQUOT_COLUMNS: frozenset[str] = _FIND_ALIQUOT_FIELDS | {
+    "stock_kind",
+    "entity_id",
+    "path",
+    "in_stock",
+}
+
+
+def find_allowed_columns(ledger: Ledger) -> set[str]:
+    """Every column ``tm find --columns`` can show on this ledger.
+
+    The default hit columns, the core columns of the three extensible objects,
+    the generated stock-view columns, the aliquot fields and every field of
+    every entity/stock/box kind.  Kind fields are ledger-specific, which is why
+    the CLI validates a column name against the *opened* ledger.
+    """
+    allowed = set(FIND_BASE_COLUMNS)
+    for object_type in ("entity", "stock", "box"):
+        allowed |= set(CORE_COLUMNS[object_type])
+        for kind in ledger.schema.kinds_for(object_type).values():
+            allowed |= set(kind.fields)
+    allowed |= set(STOCK_VIEW_COLUMNS)
+    allowed |= set(_FIND_ALIQUOT_COLUMNS)
+    return allowed
 
 
 def _quote(name: str) -> str:
@@ -793,6 +843,7 @@ def find(
     where_any: Where = (),
     with_rewrite: bool = False,
     available_only: bool = False,
+    extra_columns: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """Search one ledger by id, alias, name, kind text and/or filters.
 
@@ -825,7 +876,37 @@ def find(
     only when one of its stocks does.  Boxes are containers, not consumables,
     and always stay.  The predicate is derived from the rows the search batch
     already fetches, so it costs no extra query.
+
+    ``extra_columns`` names fields the caller wants on the hits beyond the
+    built-in ones.  Nothing outside :data:`FIND_BASE_COLUMNS` is read unless it
+    is asked for here; when at least one such field is requested and there are
+    hits, one additional batched read fetches them (the kind views, the box
+    kinds and the aliquot join).  A field a hit's type or kind does not have is
+    simply absent from that row.
     """
+    results = _find_rows(
+        ledger,
+        query,
+        regex=regex,
+        where=where,
+        where_any=where_any,
+        with_rewrite=with_rewrite,
+        available_only=available_only,
+    )
+    return _with_extra_columns(ledger, results, extra_columns)
+
+
+def _find_rows(
+    ledger: Ledger,
+    query: str | None = None,
+    *,
+    regex: bool = False,
+    where: Where = (),
+    where_any: Where = (),
+    with_rewrite: bool = False,
+    available_only: bool = False,
+) -> list[dict[str, Any]]:
+    """The ranked hits of :func:`find`, before ``extra_columns`` enrichment."""
     filters = parse_filters(where, option="--where")
     any_filters = parse_filters(
         where_any, option="--where-any", allow_repeats=True
@@ -899,6 +980,126 @@ def find(
         if hits:
             return _rank(_annotate_rewrite(hits, rewrite))
     return []
+
+
+def _with_extra_columns(
+    ledger: Ledger,
+    results: list[dict[str, Any]],
+    extra_columns: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Fetch and merge the requested non-base fields into ``results``.
+
+    Zero extra SQL unless at least one requested column is outside
+    :data:`FIND_BASE_COLUMNS` and there is at least one hit.  The fetch is one
+    ``query_many`` batch: one ``SELECT * FROM v_<object>_<kind>`` per kind that
+    appears in the hits (box kinds have no view since spec 5, so their kind
+    table is joined instead) plus one join for every aliquot.  Only the
+    requested fields are merged, and a base column is never overwritten.
+    """
+    needed = [
+        name
+        for name in dict.fromkeys(extra_columns)
+        if name not in FIND_BASE_COLUMNS
+    ]
+    if not results or not needed:
+        return results
+
+    # (object_type, id) -> the result row it belongs to; ids are unique per
+    # object type, so a fetched row merges into exactly one hit.
+    targets: dict[tuple[str, str], dict[str, Any]] = {}
+    id_groups: dict[tuple[str, str], list[str]] = {}
+    aliquot_ids: list[str] = []
+    for row in results:
+        object_type = str(row.get("object") or "")
+        object_id = str(row.get("id") or "")
+        targets[(object_type, object_id)] = row
+        if object_type == "aliquot":
+            aliquot_ids.append(object_id)
+        elif object_type in ("entity", "stock", "box"):
+            kind_name = str(row.get("kind") or "")
+            if kind_name:
+                id_groups.setdefault((object_type, kind_name), []).append(
+                    object_id
+                )
+
+    statements: list[tuple[str, tuple[Any, ...]]] = []
+    #: Object type each statement's rows belong to (they key ``targets``).
+    groups: list[str] = []
+    for (object_type, kind_name), object_ids in id_groups.items():
+        kind = ledger.schema.kinds_for(object_type).get(kind_name)
+        if kind is None:  # pragma: no cover - hits always come from the schema
+            continue
+        placeholders = ", ".join("%s" for _ in object_ids)
+        if object_type == "box":
+            # Spec 5 replaced v_box_<kind> with one view per box; its row shape
+            # is the core box joined with the kind table (``c`` and ``k``).
+            select = ", ".join(
+                f"{expression} AS {_quote(name)}"
+                for name, expression in box_kind_columns(kind).items()
+            )
+            source = box_kind_from(kind_name)
+            id_column = f"c.{_quote('id')}"
+        else:
+            select = "*"
+            source = _quote(f"v_{object_type}_{kind_name}")
+            id_column = _quote("id")
+        statements.append(
+            (
+                f"SELECT {select} FROM {source} "
+                f"WHERE {id_column} IN ({placeholders})",
+                tuple(object_ids),
+            )
+        )
+        groups.append(object_type)
+    if aliquot_ids:
+        placeholders = ", ".join("%s" for _ in aliquot_ids)
+        statements.append(
+            (
+                "SELECT "
+                f"a.{_quote('id')} AS {_quote('id')}, "
+                f"a.{_quote('stock_id')} AS {_quote('stock_id')}, "
+                f"a.{_quote('seq')} AS {_quote('seq')}, "
+                f"a.{_quote('box_id')} AS {_quote('box_id')}, "
+                f"a.{_quote('slot')} AS {_quote('slot')}, "
+                f"a.{_quote('quantity')} AS {_quote('quantity')}, "
+                f"a.{_quote('unit')} AS {_quote('unit')}, "
+                f"a.{_quote('label')} AS {_quote('label')}, "
+                f"a.{_quote('created_at')} AS {_quote('created_at')}, "
+                f"s.{_quote('notes')} AS {_quote('stock_notes')}, "
+                f"a.{_quote('status')} AS {_quote('status')}, "
+                f"s.{_quote('kind')} AS {_quote('stock_kind')}, "
+                f"s.{_quote('entity_id')} AS {_quote('entity_id')}, "
+                f"COALESCE(l.{_quote('location')}, l.{_quote('box_path')}) "
+                f"AS {_quote('path')} "
+                f"FROM {_quote('aliquot')} a "
+                f"JOIN {_quote('stock')} s "
+                f"ON s.{_quote('id')} = a.{_quote('stock_id')} "
+                f"LEFT JOIN {_quote('v_aliquot_location')} l "
+                f"ON l.{_quote('aliquot_id')} = a.{_quote('id')} "
+                f"WHERE a.{_quote('id')} IN ({placeholders})",
+                tuple(aliquot_ids),
+            )
+        )
+        groups.append("aliquot")
+
+    if not statements:
+        return results
+    fetched = ledger.driver.query_many(statements)
+    for object_type, rows in zip(groups, fetched):
+        for data in rows:
+            target = targets.get((object_type, str(data.get("id"))))
+            if target is None:  # pragma: no cover - defensive
+                continue
+            for name in needed:
+                if name in FIND_BASE_COLUMNS or name in target:
+                    continue
+                if object_type == "aliquot" and name == "in_stock":
+                    target[name] = status_is_in_stock(
+                        ledger.schema, data.get("status")
+                    )
+                elif name in data:
+                    target[name] = data[name]
+    return results
 
 
 def _annotate(row: dict[str, Any], rewrite: Rewrite) -> dict[str, Any]:

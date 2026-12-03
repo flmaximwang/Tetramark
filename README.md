@@ -165,6 +165,9 @@ tm entity list --where 'name~(?i)^pzet'   # --where: exact, regex, inequality, o
 tm find --where-any 'resistance=kan' --where-any 'resistance=amp'   # one OR group
 tm aliquot list --where 'quantity>=100' --where 'created_at>=2026-01-01' \
   --where-any 'label~^cl' --where-any 'label~^ctl'   # the same operators on tubes
+tm entity list --columns aliases,resistance   # add columns right of the defaults
+tm box list --hide-columns occupied,capacity  # drop default columns
+tm find pZET035 --columns score --json        # --json projected to the same column set
 tm check
 ```
 
@@ -193,6 +196,13 @@ takes the same operators, and types its ordered values: `seq` numeric, `quantity
 `created_at` ISO date/datetime, other columns in collation order (`tm aliquot list --where 'seq>2'
 --where 'quantity<10'`); `=` and `!=` keep comparing the raw text, and `stock_notes` filters the
 owning stock's note.
+Every list verb and `tm find` takes `--columns` (add columns right of the defaults) and
+`--hide-columns` (drop defaults): comma-separated or repeated, deduplicated, with the extra columns
+after the remaining defaults (`tm entity list --columns aliases,resistance`); `--json` keeps the
+whole record until one of the two is given, then projects to the same visible set. A name is the
+real field — `stock_notes`, not the `*notes` header — and an unknown, empty or conflicting name is a
+usage error (exit 2). See
+[`docs/spec/06-cli.md` §6.2](docs/spec/06-cli.md#62-id-strategies).
 Writes to one ledger are serialized by a per-ledger lock: a
 second writer waits briefly, then exits with a typed `ledger busy` error instead of interleaving
 (`$TETRAMARK_LOCK_TIMEOUT` changes the wait). Reads never lock.

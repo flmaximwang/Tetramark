@@ -6,6 +6,7 @@ import typer
 from rich.console import Console
 
 from tetramark.cli.form_commands import run_add_form_command
+from tetramark.cli.list_columns import resolve_list_columns
 from tetramark.cli.messages import box_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -15,10 +16,40 @@ from tetramark.cli.notes import (
 )
 from tetramark.cli.objects_common import emit_write
 from tetramark.cli.options import group, json_output, resolve_ledger, write_command
-from tetramark.cli.output import emit_payload, emit_read, output_format
+from tetramark.cli.output import (
+    emit_payload,
+    emit_read,
+    output_format,
+    short_uuid_columns_for,
+)
 from tetramark.ops.render import box_csv_rows, render_box
+from tetramark.schema.ddl import CORE_COLUMNS
 
 box_app = group("Boxes: containers with a geometry; they nest inside each other.")
+
+#: Default columns of ``tm box list``; unchanged when neither column flag is
+#: passed.
+BOX_LIST_COLUMNS: tuple[str, ...] = (
+    "id",
+    "name",
+    "kind",
+    "path",
+    "occupied",
+    "capacity",
+    "notes",
+)
+
+#: List-row columns that are not kind fields but may still be shown.
+BOX_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
+    {
+        "object",
+        "path",
+        "occupied",
+        "capacity",
+        "aliases",
+        "alias_list",
+    }
+)
 
 
 @box_app.command("add")
@@ -112,25 +143,40 @@ def list_boxes_command(
         "with every --where. Same syntax and operators as --where; a field "
         "may repeat here, e.g. 'resistance=kan' or 'resistance=amp'.",
     ),
+    columns: list[str] = typer.Option(
+        [],
+        "--columns",
+        help="Add columns to the default set: a core column, a kind field, "
+        "`path`, `occupied`, `capacity`, `aliases` or `alias_list`; "
+        "repeatable and comma-separated.",
+    ),
+    hide_columns: list[str] = typer.Option(
+        [],
+        "--hide-columns",
+        help="Hide default columns; repeatable and comma-separated. At least "
+        "one column stays visible.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List boxes with their nested path, occupancy and capacity."""
     ledger = resolve_ledger(ctx)
     try:
+        visible, customized = resolve_list_columns(
+            ledger,
+            object_type="box",
+            kind_name=kind,
+            default=BOX_LIST_COLUMNS,
+            base_allowed=set(CORE_COLUMNS["box"]) | BOX_LIST_COMPANION_COLUMNS,
+            columns=columns,
+            hide_columns=hide_columns,
+        )
         rows = ledger.boxes.ls(kind, where=where, where_any=where_any)
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),
-            columns=[
-                "id",
-                "name",
-                "kind",
-                "path",
-                "occupied",
-                "capacity",
-                "notes",
-            ],
-            short_uuid_columns=("id",),
+            columns=visible,
+            short_uuid_columns=short_uuid_columns_for(visible),
+            project_json=customized,
         )
     finally:
         ledger.close()

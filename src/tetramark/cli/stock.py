@@ -10,6 +10,7 @@ from rich.console import Console
 
 from tetramark.cli.aliquot import run_add_aliquots
 from tetramark.cli.form_commands import run_add_form_command
+from tetramark.cli.list_columns import resolve_list_columns
 from tetramark.cli.messages import stock_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -25,11 +26,29 @@ from tetramark.cli.options import (
     resolve_ledger,
     write_command,
 )
-from tetramark.cli.output import emit_read, output_format
+from tetramark.cli.output import emit_read, output_format, short_uuid_columns_for
 from tetramark.cli.related import related_lines, without_related
 from tetramark.ops.render import render_stock_aliquots
+from tetramark.schema.ddl import CORE_COLUMNS, STOCK_VIEW_COLUMNS
 
 stock_app = group("Stocks: logical batches/preparations of one entity.")
+
+#: Default columns of ``tm stock list``; unchanged when neither column flag is
+#: passed.
+STOCK_LIST_COLUMNS: tuple[str, ...] = (
+    "id",
+    "kind",
+    "entity_id",
+    "entity_name",
+    "aliquots_in_stock",
+    "status",
+    "notes",
+)
+
+#: List-row columns that are not kind fields but may still be shown.
+STOCK_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
+    {"object", "aliases", "alias_list"}
+)
 
 
 @stock_app.command("add")
@@ -224,6 +243,18 @@ def list_stocks_command(
         "with every --where. Same syntax and operators as --where; a field "
         "may repeat here, e.g. 'resistance=kan' or 'resistance=amp'.",
     ),
+    columns: list[str] = typer.Option(
+        [],
+        "--columns",
+        help="Add columns to the default set: a core column, a kind field, "
+        "`aliases` or `alias_list`; repeatable and comma-separated.",
+    ),
+    hide_columns: list[str] = typer.Option(
+        [],
+        "--hide-columns",
+        help="Hide default columns; repeatable and comma-separated. At least "
+        "one column stays visible.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List stocks: every stock by default, active or not; --available-only
@@ -232,6 +263,17 @@ def list_stocks_command(
     """
     ledger = resolve_ledger(ctx)
     try:
+        visible, customized = resolve_list_columns(
+            ledger,
+            object_type="stock",
+            kind_name=kind,
+            default=STOCK_LIST_COLUMNS,
+            base_allowed=set(CORE_COLUMNS["stock"])
+            | set(STOCK_VIEW_COLUMNS)
+            | STOCK_LIST_COMPANION_COLUMNS,
+            columns=columns,
+            hide_columns=hide_columns,
+        )
         rows = ledger.stocks.ls(
             kind,
             where=where,
@@ -241,16 +283,9 @@ def list_stocks_command(
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),
-            columns=[
-                "id",
-                "kind",
-                "entity_id",
-                "entity_name",
-                "aliquots_in_stock",
-                "status",
-                "notes",
-            ],
-            short_uuid_columns=("id", "entity_id"),
+            columns=visible,
+            short_uuid_columns=short_uuid_columns_for(visible),
+            project_json=customized,
         )
     finally:
         ledger.close()

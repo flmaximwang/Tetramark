@@ -463,7 +463,8 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     found_entity = run("find", "reagent")
     assert "Reagent" in found_entity.output
     by_id = run("find", item_id)
-    assert item_id in by_id.output
+    assert item_id[:8] in by_id.output
+    assert run_json("find", item_id)[0]["id"] == item_id
     history = run("history", stock_id)
     assert stock_id in history.output and "Events" in history.output
     history_json = run_json("history", stock_id)
