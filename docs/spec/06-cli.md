@@ -908,12 +908,13 @@ reads `box_path:slot` (the path down the nesting, `Freezer-1/Shelf-2/Box:A3`) an
 aliquots' locations and an entity's is the same over every descendant tube; an unplaced or
 out-of-stock aliquot has a blank location and contributes nothing to those aggregates; a box shows
 its own path. Without `-E`, `QUERY`
-is a literal search: ids are matched exactly and case-sensitively, while aliases, names and
-`string`/`text` kind fields are matched case-insensitively by exact, prefix and substring text, with
-`%` and `_` as ordinary characters. The tiers are exact id, exact alias, exact name, name prefix,
-alias prefix, name substring, alias substring, exact field and field substring. Its places are the
-ids of all four object types, aliases, names, the `string`/`text` fields of every kind and the
-`message` of every `aliquot_event` row — the spec-7 column `aliquot_event.message`: its stored raw
+is a literal search: ids are matched exactly and case-sensitively, while aliases, names, core
+`notes` and `string`/`text` kind fields are matched case-insensitively by exact, prefix and substring
+text, with `%` and `_` as ordinary characters. The tiers are exact id, exact alias, exact name, name
+prefix, alias prefix, name substring, alias substring, exact field and field substring. Its places
+are the ids of all four object types, aliases, names, the core `notes` column of entity/stock/box,
+the `string`/`text` fields of every kind and the `message` of every `aliquot_event` row — the spec-7
+column `aliquot_event.message`: its stored raw
 text, not its rendered `message="…"` event line. An event message is a `field`-tier place, never a
 name: exact or substring text, case-insensitively, with no prefix sub-tier. With `-E`/`--regex`,
 `QUERY` is a case-insensitive database regex over the same places, event messages included (`(?i)`

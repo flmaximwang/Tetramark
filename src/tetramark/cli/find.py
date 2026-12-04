@@ -24,7 +24,7 @@ FIND_COLUMNS = ["rank", "object", "kind", "id", "summary", "location", "match"]
 def find_command(
     ctx: typer.Context,
     query: str | None = typer.Argument(
-        None, help="Object id, alias, name, event message, or text to search for."
+        None, help="Object id, alias, name, notes, event message, or text to search for."
     ),
     regex: bool = typer.Option(
         False,

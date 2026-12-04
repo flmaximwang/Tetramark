@@ -277,7 +277,7 @@ def test_regex_search_covers_aliquot_event_messages(regex_ledger) -> None:
     # A regex has no exact/prefix/contains sub-tiers: one field score each.
     # (An edit message is stored prefixed with the change text, so the
     # alternation here is unanchored on purpose.)
-    both = ledger.find(r"cold|bench", regex=True)
+    both = ledger.find(r"shelf|bench", regex=True)
     assert [row["id"] for row in both] == [rows["talkative"], rows["unrelated"]]
     assert [row["match"] for row in both] == ["field", "field"]
     assert [row["score"] for row in both] == [500, 500]
@@ -1384,3 +1384,68 @@ def test_regex_and_where_keep_one_read_batch(
     ] == [item["id"]]
     assert len(query_many_calls) == 1
     assert_single_read_process(invoke_calls)
+
+
+# ---------------------------------------------------------------------------
+# Core ``notes`` column (entity, stock, box)
+# ---------------------------------------------------------------------------
+
+
+def test_find_matches_core_notes_on_entity_stock_and_box(
+    where_ledger, cli_env
+) -> None:
+    """``tm find`` searches the core ``notes`` column of entity, stock and box."""
+    ledger = where_ledger
+    entity = ledger.entities.add(
+        "item",
+        name="probe-entity",
+        values={"notes": "Entity linked to 590ae2c8-3b19-4f6d-b579-f9a80e7d5a37"},
+    )
+    stock = ledger.stocks.add(
+        "lot",
+        entity=entity["id"],
+        values={"notes": "Prepared in 590ae2c8-3b19-4f6d-b579-f9a80e7d5a37"},
+        aliquots=0,
+    )
+    box = ledger.boxes.add(
+        "grid96",
+        "EXP-BOX",
+        notes="Box holding 590ae2c8-3b19-4f6d-b579-f9a80e7d5a37 samples",
+    )
+
+    # Literal substring (case-insensitive) matches all three in the field tier.
+    hits = ledger.find("590ae2c8")
+    assert {(row["object"], row["id"]) for row in hits} == {
+        ("entity", entity["id"]),
+        ("stock", stock["id"]),
+        ("box", box["id"]),
+    }
+    assert all(row["match"] == "field" and row["score"] == 400 for row in hits)
+
+    # Case-insensitive uppercase query matches the same objects.
+    upper_hits = ledger.find("590AE2C8")
+    assert [(row["object"], row["id"]) for row in upper_hits] == [
+        (row["object"], row["id"]) for row in hits
+    ]
+
+    # Exact match on core ``notes`` gets the field_exact score (500).
+    exact_hits = ledger.find("Prepared in 590ae2c8-3b19-4f6d-b579-f9a80e7d5a37")
+    assert [(row["object"], row["id"], row["match"], row["score"]) for row in exact_hits] == [
+        ("stock", stock["id"], "field", 500)
+    ]
+
+    # Regex ``-E`` also searches core ``notes`` in the field tier.
+    regex_hits = ledger.find(r"590ae2c8-[0-9a-f]{4}", regex=True)
+    assert {(row["object"], row["id"]) for row in regex_hits} == {
+        ("entity", entity["id"]),
+        ("stock", stock["id"]),
+        ("box", box["id"]),
+    }
+    assert all(row["match"] == "field" and row["score"] == 500 for row in regex_hits)
+
+    # CLI ``tm find 590ae2c8`` succeeds and returns the stock id.
+    cli_result = run_cli(ledger, "find", "590ae2c8", "--json")
+    assert cli_result.exit_code == 0, cli_result.output
+    rows = json.loads(cli_result.stdout)
+    assert stock["id"] in {row["id"] for row in rows}
+

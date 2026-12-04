@@ -236,7 +236,7 @@ tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--wi
   in one batch.
 
 `tm find -E` makes QUERY a case-insensitive ICU regex over the same places as the literal search (ids
-of all four object types, aliases, names, kind `string`/`text` fields, and
+of all four object types, aliases, names, core `notes`, kind `string`/`text` fields, and
 `aliquot_event.message`); an invalid pattern is a usage error with no literal fallback. The
 `--where` patterns (`~` and `!~`) and `-E` use the database (ICU)
 dialect; the ledger's `find.rewrites` rules are Python `re` and do not share it (see **Aliases,

@@ -4,7 +4,8 @@ Search precedence follows the zsqlab ``find_entity.sh`` reference:
 
 1. an exact core id (entity, stock, aliquot or box);
 2. an alias (per object type, so one alias text may hit several);
-3. a name or a ``string``/``text`` field of a kind table, case-insensitively;
+3. a name, core ``notes``, or a ``string``/``text`` field of a kind table,
+   case-insensitively;
 4. an ``aliquot_event.message`` (spec >= 7): the free-text note of a ``create``,
    ``move``, ``use``, ``status`` or ``edit`` event.  A matched event reports its
    aliquot, once however many of its events match, and ranks in the field tier.
@@ -301,15 +302,25 @@ def _view_columns(object_type: str, kind: Kind) -> list[str]:
     return columns
 
 
+#: Core free-text columns present on ``entity``, ``stock`` and ``box`` views
+#: that are not declared in ``kind.fields`` yet still hold user-authored text.
+_CORE_TEXT_COLUMNS: frozenset[str] = frozenset({"notes"})
+
+
 def _search_columns(kind: Kind, view_columns: list[str]) -> tuple[list[str], list[str]]:
     """The name columns and the other string/text columns of a kind view."""
     name_columns = ["name"] if "name" in view_columns else []
     text_columns = [
         name
         for name in view_columns
-        if name in kind.fields
-        and kind.fields[name].type in (FieldType.string, FieldType.text)
-        and name not in name_columns
+        if name not in name_columns
+        and (
+            (
+                name in kind.fields
+                and kind.fields[name].type in (FieldType.string, FieldType.text)
+            )
+            or (name not in kind.fields and name in _CORE_TEXT_COLUMNS)
+        )
     ]
     return name_columns, text_columns
 
