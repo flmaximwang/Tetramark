@@ -166,6 +166,7 @@ tm find --where-any 'resistance=kan' --where-any 'resistance=amp'   # one OR gro
 tm aliquot list --where 'quantity>=100' --where 'created_at>=2026-01-01' \
   --where-any 'label~^cl' --where-any 'label~^ctl'   # the same operators on tubes
 tm entity list --columns aliases,resistance   # add columns right of the defaults
+tm entity list --sort -aliquots_in_stock,name # sort by column(s), asc or -col / col:desc
 tm box list --hide-columns occupied,capacity  # drop default columns
 tm find pZET035 --columns score --json        # --json projected to the same column set
 tm check

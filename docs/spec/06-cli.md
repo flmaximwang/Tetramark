@@ -87,7 +87,7 @@ tm skill version [NAME] [--file PATH] [--json]   # skill stamp vs tm --version (
 # Inventory: entity, stock, aliquot, box, parent, child
 tm entity add KIND --set field=value ... [--name N] [--alias A]
 tm entity show ID|ALIAS ; tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
-                 [--columns NAMES ...] [--hide-columns NAMES ...] ; tm entity edit ID --set f=v
+                 [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] ; tm entity edit ID --set f=v
 tm entity note ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; one commit
 tm entity rename ID|ALIAS NEW_NAME          # old name kept as an alias; one commit
 tm entity purge ID|ALIAS                    # hard delete, explicit only; one commit
@@ -95,7 +95,7 @@ tm stock add KIND --entity ID|ALIAS --set f=v [--parent STOCK] [--source-aliquot
                  [--aliquots N] [--status S] [--box NAME --slot A1 [--slot A2 ...]]
                  [--quantity 500 --unit ml]
 tm stock show|list|edit ...                 # list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
-                                            #      [--columns NAMES ...] [--hide-columns NAMES ...]
+                                            #      [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...]
 tm stock note REF [TEXT] [--append] [--clear]   # notes in $VISUAL/$EDITOR; TEXT only with --append; one commit
 tm stock renumber [--id NEW | --auto | --map PATH] [--json] [REF ...]
                  # legacy id → strategy-shaped id(s); old ids stay as aliases; one commit
@@ -106,6 +106,7 @@ tm aliquot show ALQ                          # one tube: status, quantity, stock
 tm aliquot edit ALQ --set field=value ... [-m MSG]   # correct quantity/unit/created_at; one edit event, one commit
 tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock]
                 [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...]
+                [--sort KEYS ...]
                 # every status by default; --available-only/--status narrow
 tm aliquot move ALQ --box NAME [--slot S] [--status S] -m MSG   # MSG required
 tm aliquot use ALQ [AMOUNT UNIT] -m MSG [--yes]  # no amount/unit = use everything left
@@ -115,7 +116,7 @@ tm aliquot label ALQ LABEL [--replace]       # set label; --replace keeps the ol
 tm aliquot purge ALQ                                  # hard delete, explicit only
 tm box add KIND NAME [--in PARENT [--slot S]] [--set f=v ...]   # PARENT: a named or slotless box, never a grid
 tm box show NAME            # terminal grid / list; --json gives {id, box, kind, geometry, path, aliases, slots:[...]}
-tm box list [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] ; tm box move NAME --in PARENT [--slot S]   # never into a grid box
+tm box list [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] ; tm box move NAME --in PARENT [--slot S]   # never into a grid box
 tm box rename NAME NEW_NAME   # old name kept as an alias; v_box_<old> → v_box_<new>; one commit
 tm box edit NAME [--set f=v ...]   # notes + the box kind's fields; name is rename-only; one commit; structural fields refused
 tm box note NAME|ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; box by name first; one commit
@@ -627,6 +628,23 @@ option is given — backward compatible — and projects each object to the reso
 `(default - hide) + extra` as soon as either one is. In a multi-kind list or in `tm find`, a column
 that is valid for the command but belongs to another kind or object type renders empty in
 `table`/`csv` and `null` in projected JSON; the row is still listed.
+
+**Sorting rows — `--sort`.** The four list verbs (`tm entity list`, `tm stock list`,
+`tm aliquot list`, `tm box list`) take a repeatable `--sort KEYS` option (no short flag;
+comma-separated or repeated). Each key names a column with an optional direction: `COLUMN`,
+`+COLUMN` or `COLUMN:asc` sorts ascending; `-COLUMN` or `COLUMN:desc` sorts descending (direction
+suffixes are case-insensitive). Repeating the same column with the same direction collapses
+keeping first-seen order; combining a `+/-` prefix with `:asc`/`:desc`, giving an empty key or
+unknown direction, repeating a column with conflicting directions, or naming an unknown column are
+all usage errors (exit 2) raised before reading the ledger.
+
+`--sort` accepts the same column universe as `--columns`/`--hide-columns` (real field names, never
+table headers such as `*notes`), and may sort by columns not currently displayed. Sorting applies
+identically to `table`, `csv`, and `--json`, before table formatting (full UUIDs and full notes).
+Numeric columns (counts, `seq`, `quantity`, `occupied`, `capacity`, and `int`/`decimal` kind
+fields) sort numerically; text sorts case-insensitively with exact-case tie-breaking; missing
+values (`null` and empty `aliases`) always sort last in both ascending and descending order; ties
+preserve the listing's default database order.
 
 `tm box show` starts with `<name>  <kind>  id: <short>  path: ...`, where `<short>` is the
 first eight characters of the box UUID. JSON includes `id` as the full UUID; CSV keeps its

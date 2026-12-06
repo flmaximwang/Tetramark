@@ -6,7 +6,7 @@ import typer
 from rich.console import Console
 
 from tetramark.cli.form_commands import run_add_form_command
-from tetramark.cli.list_columns import resolve_list_columns
+from tetramark.cli.list_columns import resolve_list_columns, resolve_list_sort
 from tetramark.cli.messages import box_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -21,6 +21,7 @@ from tetramark.cli.output import (
     emit_read,
     output_format,
     short_uuid_columns_for,
+    sort_rows,
 )
 from tetramark.ops.render import box_csv_rows, render_box
 from tetramark.schema.ddl import CORE_COLUMNS
@@ -50,6 +51,9 @@ BOX_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
         "alias_list",
     }
 )
+
+#: Non-kind columns of ``tm box list`` whose values sort numerically.
+BOX_LIST_NUMERIC_COLUMNS: frozenset[str] = frozenset({"occupied", "capacity"})
 
 
 @box_app.command("add")
@@ -156,21 +160,39 @@ def list_boxes_command(
         help="Hide default columns; repeatable and comma-separated. At least "
         "one column stays visible.",
     ),
+    sort: list[str] = typer.Option(
+        [],
+        "--sort",
+        help="Sort rows by column(s): COLUMN, +COLUMN/COLUMN:asc, or "
+        "-COLUMN/COLUMN:desc; repeatable and comma-separated.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List boxes with their nested path, occupancy and capacity."""
     ledger = resolve_ledger(ctx)
     try:
+        base_allowed = set(CORE_COLUMNS["box"]) | BOX_LIST_COMPANION_COLUMNS
         visible, customized = resolve_list_columns(
             ledger,
             object_type="box",
             kind_name=kind,
             default=BOX_LIST_COLUMNS,
-            base_allowed=set(CORE_COLUMNS["box"]) | BOX_LIST_COMPANION_COLUMNS,
+            base_allowed=base_allowed,
             columns=columns,
             hide_columns=hide_columns,
         )
+        sort_keys, numeric_columns = resolve_list_sort(
+            ledger,
+            object_type="box",
+            kind_name=kind,
+            default=BOX_LIST_COLUMNS,
+            base_allowed=base_allowed,
+            base_numeric=BOX_LIST_NUMERIC_COLUMNS,
+            sort=sort,
+        )
         rows = ledger.boxes.ls(kind, where=where, where_any=where_any)
+        if sort_keys:
+            rows = sort_rows(rows, sort_keys, numeric_columns=numeric_columns)
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),

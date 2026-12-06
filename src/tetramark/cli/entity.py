@@ -5,7 +5,7 @@ from __future__ import annotations
 import typer
 
 from tetramark.cli.form_commands import run_add_form_command
-from tetramark.cli.list_columns import resolve_list_columns
+from tetramark.cli.list_columns import resolve_list_columns, resolve_list_sort
 from tetramark.cli.messages import entity_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -15,7 +15,12 @@ from tetramark.cli.notes import (
 )
 from tetramark.cli.objects_common import emit_write
 from tetramark.cli.options import group, json_output, resolve_ledger, write_command
-from tetramark.cli.output import emit_read, output_format, short_uuid_columns_for
+from tetramark.cli.output import (
+    emit_read,
+    output_format,
+    short_uuid_columns_for,
+    sort_rows,
+)
 from tetramark.schema.ddl import CORE_COLUMNS
 
 entity_app = group("Entities: the abstract thing a stock is a batch of.")
@@ -34,6 +39,11 @@ ENTITY_LIST_COLUMNS: tuple[str, ...] = (
 #: List-row columns that are not kind fields but may still be shown.
 ENTITY_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
     {"object", "stocks_available", "aliquots_in_stock", "aliases", "alias_list"}
+)
+
+#: Non-kind columns of ``tm entity list`` whose values sort numerically.
+ENTITY_LIST_NUMERIC_COLUMNS: frozenset[str] = frozenset(
+    {"stocks_available", "aliquots_in_stock"}
 )
 
 
@@ -138,6 +148,12 @@ def list_entities_command(
         help="Hide default columns; repeatable and comma-separated. At least "
         "one column stays visible.",
     ),
+    sort: list[str] = typer.Option(
+        [],
+        "--sort",
+        help="Sort rows by column(s): COLUMN, +COLUMN/COLUMN:asc, or "
+        "-COLUMN/COLUMN:desc; repeatable and comma-separated.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List entities: every entity by default; --available-only keeps the ones
@@ -145,15 +161,24 @@ def list_entities_command(
     """
     ledger = resolve_ledger(ctx)
     try:
+        base_allowed = set(CORE_COLUMNS["entity"]) | ENTITY_LIST_COMPANION_COLUMNS
         visible, customized = resolve_list_columns(
             ledger,
             object_type="entity",
             kind_name=kind,
             default=ENTITY_LIST_COLUMNS,
-            base_allowed=set(CORE_COLUMNS["entity"])
-            | ENTITY_LIST_COMPANION_COLUMNS,
+            base_allowed=base_allowed,
             columns=columns,
             hide_columns=hide_columns,
+        )
+        sort_keys, numeric_columns = resolve_list_sort(
+            ledger,
+            object_type="entity",
+            kind_name=kind,
+            default=ENTITY_LIST_COLUMNS,
+            base_allowed=base_allowed,
+            base_numeric=ENTITY_LIST_NUMERIC_COLUMNS,
+            sort=sort,
         )
         rows = ledger.entities.ls(
             kind,
@@ -161,6 +186,8 @@ def list_entities_command(
             where_any=where_any,
             available_only=available_only,
         )
+        if sort_keys:
+            rows = sort_rows(rows, sort_keys, numeric_columns=numeric_columns)
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),

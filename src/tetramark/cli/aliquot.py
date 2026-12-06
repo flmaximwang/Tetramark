@@ -23,8 +23,10 @@ from tetramark.cli.output import (
     emit_read,
     output_format,
     resolve_columns,
+    resolve_sort_keys,
     short_uuid_columns_for,
     short_uuid_ids,
+    sort_rows,
 )
 from tetramark.cli.related import related_lines, without_related
 from tetramark.core import objects
@@ -93,6 +95,9 @@ ALIQUOT_LIST_ALLOWED_COLUMNS: frozenset[str] = frozenset(
         "object",
     }
 )
+
+#: Columns of ``tm aliquot list`` whose values sort numerically.
+ALIQUOT_LIST_NUMERIC_COLUMNS: frozenset[str] = frozenset({"seq", "quantity"})
 
 #: The human table headers that differ from the record's field name.  A ``*``
 #: marks a value that does not come from the object's own properties (the
@@ -391,6 +396,12 @@ def list_aliquots_command(
         help="Hide default columns; repeatable and comma-separated. At least "
         "one column stays visible.",
     ),
+    sort: list[str] = typer.Option(
+        [],
+        "--sort",
+        help="Sort rows by column(s): COLUMN, +COLUMN/COLUMN:asc, or "
+        "-COLUMN/COLUMN:desc; repeatable and comma-separated.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List tubes: every status by default.
@@ -407,8 +418,9 @@ def list_aliquots_command(
     quantity, unit, label, path and the stock's note as `*notes`; `--json`
     prints the same record `tm aliquot show` prints, without the events: a
     list never reads a tube's event trail.  `--columns` and `--hide-columns`
-    adjust the printed columns; they take the record's own field names
-    (`stock_notes`, not the table header `*notes`).
+    adjust the printed columns; `--sort` orders the rows by any record column;
+    both take the record's own field names (`stock_notes`, not the table header
+    `*notes`).
     """
     ledger = resolve_ledger(ctx)
     try:
@@ -418,6 +430,7 @@ def list_aliquots_command(
             hide_columns=hide_columns,
             allowed=ALIQUOT_LIST_ALLOWED_COLUMNS,
         )
+        sort_keys = resolve_sort_keys(sort, allowed=ALIQUOT_LIST_ALLOWED_COLUMNS)
         rows = ledger.aliquots.ls(
             stock,
             kind=kind,
@@ -428,6 +441,12 @@ def list_aliquots_command(
             where=where,
             where_any=where_any,
         )
+        if sort_keys:
+            rows = sort_rows(
+                rows,
+                sort_keys,
+                numeric_columns=ALIQUOT_LIST_NUMERIC_COLUMNS,
+            )
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),
