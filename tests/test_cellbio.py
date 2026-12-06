@@ -104,7 +104,7 @@ def test_cellbio_is_a_bundle_of_shared_parts() -> None:
     schema = load_repo_preset("cellbio")
     assert schema.preset_versions == {
         "base": 6,
-        "proteins": 4,
+        "proteins": 5,
         "nucleic_acids": 3,
         "cell_culture": 3,
         "immuno": 2,

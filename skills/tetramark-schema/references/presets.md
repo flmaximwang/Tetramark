@@ -16,7 +16,7 @@ and its include closure into `<ledger>/presets/`, which is what the ledger opens
 | `base` | 6 | entity `item`; stock `lot`; boxes `grid9x9`, `grid8x12`, `rack`, `shelf`, `freezer`, `drawer`, `incubator` |
 | `nucleic_acids` | 3 | entities `plasmid`, `oligo`; stocks `plasmid_prep`, `oligo_stock` |
 | `bacteria` | 2 | entity `bacterial_strain`; stocks `bacterial_glycerol`, `bacterial_pellet` |
-| `proteins` | 4 | entity `protein_construct`; stock `protein_prep`; mixin `sequence_fields` |
+| `proteins` | 5 | entity `protein_construct`; stocks `protein_prep`, `protein_lyophilized`; mixin `sequence_fields` |
 | `cell_culture` | 3 | entity `cell_line`; stocks `cell_vial`, `cell_pellet`, `cell_biosample` |
 | `immuno` | 2 | entity `antibody`; stock `antibody_lot` |
 | `viral_vectors` | 2 | entity `virus`; stock `virus_prep` |
@@ -111,13 +111,16 @@ carries the amino-acid pattern itself, and its computed length is `length_aa`.
 | `plasmid_prep` | `nucleic_acids` | `plasmid` | `concentration_ng_ul`, `prep_method`, `elution_buffer` |
 | `oligo_stock` | `nucleic_acids` | `oligo` | `concentration_um`, `solvent` |
 | `protein_prep` | `proteins` | `protein_construct` | `concentration_mg_ml`, `buffer`, `purification_id`, `purity_pct` |
+| `protein_lyophilized` | `proteins` | `protein_construct` | `original_protein_conc_mg_ml`, `purification_id`, `purity_pct`, `formulation`, `reconstitution_solvent`, `lyophilized_on`, `supplier`, `catalog_no`, `lot_no`, `expires_on` |
 | `cell_vial` | `cell_culture` | `cell_line` | `passage`, `medium`, `freezing_medium`, `cells_per_vial`, `dmso_pct`, `selection`, `mycoplasma` + test date |
 | `cell_pellet` | `cell_culture` | `cell_line`, `plasmid` | `cell_count`, `passage`, `transfection`, `harvested_on` |
 | `cell_biosample` | `cell_culture` | `cell_line` | `sample_type`, `tissue`, `collected_on`, `storage_temp_c` |
 
 A property of the material lives on the stock kind, never on the aliquot; core quantity/unit carries
-per-tube volume. A `bacterial_pellet`'s litres are aliquot quantities, and a plasmid on `cell_pellet`
-records a transient transfection/transduction harvest.
+per-tube volume or dry mass (e.g. `mg`/`ug` for `protein_lyophilized`, litres/mL for
+`bacterial_pellet`). Lyophilization and reconstitution lineage uses core `parent_stock_id` /
+`source_aliquot_id`. A plasmid on `cell_pellet` records a transient transfection/transduction
+harvest.
 
 ### Rules
 
@@ -128,6 +131,9 @@ records a transient transfection/transduction harvest.
 | `MB03` | fail | protein-prep concentration is > 0 when set |
 | `MB04` | info | protein constructs with a sequence record `molecular_weight_da` |
 | `MB05` | fail | `cell_vial.dmso_pct` is between 0 and 100 |
+| `MB06` | fail | `protein_lyophilized.purity_pct` is in `(0, 100]` when set |
+| `MB07` | fail | `protein_lyophilized.expires_on >= lyophilized_on` when both are set |
+| `MB08` | fail | `protein_lyophilized.original_protein_conc_mg_ml` is > 0 when set |
 
 ## `cellbio` parts
 
@@ -216,8 +222,8 @@ spec 6. `tm schema show KIND` resolves and prints the same fixed block for every
   1→2, `library` 2→3, `mouse` 1→2, `viral_vectors` 1→2, `zebrafish` 1→2; the bundles keep their
   versions (`molbio` 3, `cellbio` 1, `angenet` 1). Each has a README-only
   `migration/presets/<name>/N-to-N+1/` that replaces the ledger's stored copy. Later bumps follow the
-  same rule: `migration/presets/base/5-to-6/` is README-only (above) and
-  `migration/presets/proteins/3-to-4/` ships a script.
+  same rule: `migration/presets/base/5-to-6/` is README-only (above), while
+  `migration/presets/proteins/3-to-4/` and `migration/presets/proteins/4-to-5/` ship scripts.
 
 ## Choosing a preset
 

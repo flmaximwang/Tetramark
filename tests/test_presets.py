@@ -74,7 +74,8 @@ LOADABLE_PARTS = tuple(part for part in PARTS if part != "biosamples")
 #: every part that declared one, so those parts are one version further on:
 #: base 6 (the slotless shelf/freezer/drawer capacity removal of v6, the
 #: grid96 -> grid8x12 rename of v4 plus the spec-6 status change),
-#: library 3, nucleic_acids 3, proteins 3, cell_culture 3, bacteria 2, immuno 2,
+#: library 3, nucleic_acids 3, proteins 5 (v5 adds protein_lyophilized +
+#: MB06-MB08), cell_culture 3, bacteria 2, immuno 2,
 #: viral_vectors 2, biosamples 2, drosophila 2, c_elegans 2, zebrafish 2 and
 #: mouse 2.  The bundles keep their versions (molbio 3, a bundle of parts,
 #: ticket 27; cellbio 1, ticket 28; angenet 1) because their ``include:`` lists
@@ -86,7 +87,7 @@ EXPECTED_VERSIONS = {
     "cellbio": 1,
     "nucleic_acids": 3,
     "bacteria": 2,
-    "proteins": 4,
+    "proteins": 5,
     "cell_culture": 3,
     "immuno": 2,
     "viral_vectors": 2,
@@ -111,7 +112,7 @@ BASE_KINDS = {
     "incubator",
 }
 
-PROTEIN_KINDS = {"protein_construct", "protein_prep"}
+PROTEIN_KINDS = {"protein_construct", "protein_prep", "protein_lyophilized"}
 NUCLEIC_KINDS = {
     "plasmid",
     "plasmid_prep",
@@ -190,7 +191,7 @@ PART_KINDS = {
 #: ``preset_versions`` a ``--preset molbio`` ledger records (loader order).
 MOLBIO_VERSIONS = {
     "base": 6,
-    "proteins": 4,
+    "proteins": 5,
     "nucleic_acids": 3,
     "bacteria": 2,
     "cell_culture": 3,
@@ -200,7 +201,7 @@ MOLBIO_VERSIONS = {
 #: ``preset_versions`` a ``--preset cellbio`` ledger records (loader order).
 CELLBIO_VERSIONS = {
     "base": 6,
-    "proteins": 4,
+    "proteins": 5,
     "nucleic_acids": 3,
     "cell_culture": 3,
     "immuno": 2,
@@ -334,14 +335,17 @@ def test_preset_loads_with_expected_kinds_and_rules(name: str) -> None:
         for key in ("kinds", "mixins", "rules", "status_sets"):
             assert key not in document, (name, key)
     if name == "molbio":
-        # No rule may be lost in the split: the five molbio rules keep their
-        # ids, wherever they now live.
+        # No rule may be lost in the split: the molbio rules keep their
+        # ids, wherever they now live (v5 of proteins adds MB06-MB08).
         assert {rule.id for rule in schema.rules} >= {
             "MB01",
             "MB02",
             "MB03",
             "MB04",
             "MB05",
+            "MB06",
+            "MB07",
+            "MB08",
         }
     elif name == "cellbio":
         # Ticket 28: the cellbio rules keep their ids in the part that owns
@@ -472,7 +476,7 @@ def test_bundled_sequence_fields_carry_the_iupac_patterns() -> None:
     assert nucleic.kinds["plasmid"].fields["sequence"].pattern == NUCLEOTIDE_PATTERN
     assert nucleic.kinds["plasmid"].fields["length_bp"].expr == "CHAR_LENGTH(sequence)"
     assert nucleic.kinds["oligo"].fields["sequence"].pattern == NUCLEOTIDE_PATTERN
-    assert proteins.preset_versions["proteins"] == 4
+    assert proteins.preset_versions["proteins"] == 5
     assert nucleic.preset_versions["nucleic_acids"] == 3
 
 
@@ -524,11 +528,11 @@ def test_iupac_patterns_validate_rows_in_a_new_ledger(ledger_factory) -> None:
 
 
 def test_molbio_rules_moved_to_the_part_owning_their_tables() -> None:
-    """MB01-MB05 keep their ids and move with the table they query."""
+    """MB01-MB08 keep their ids and live with the table they query."""
     owned = {
         "nucleic_acids": ["MB01"],
         "bacteria": ["MB02"],
-        "proteins": ["MB03", "MB04"],
+        "proteins": ["MB03", "MB04", "MB06", "MB07", "MB08"],
         "cell_culture": ["MB05"],
     }
     for part, rule_ids in owned.items():
@@ -668,6 +672,32 @@ def test_molbio_stock_kinds_match_the_old_ledgers() -> None:
     assert "concentration_mg_ml" in schema.kinds["protein_prep"].fields
     assert "buffer" in schema.kinds["protein_prep"].fields
     assert "purification_id" in schema.kinds["protein_prep"].fields
+
+    lyo = schema.kinds["protein_lyophilized"]
+    assert lyo.object is ObjectType.stock
+    assert lyo.entity_kinds == ["protein_construct"]
+    assert set(lyo.fields) == {
+        "original_protein_conc_mg_ml",
+        "purification_id",
+        "purity_pct",
+        "formulation",
+        "reconstitution_solvent",
+        "lyophilized_on",
+        "supplier",
+        "catalog_no",
+        "lot_no",
+        "expires_on",
+    }
+    assert all(not field.required for field in lyo.fields.values())
+    orig_conc = lyo.fields["original_protein_conc_mg_ml"]
+    assert orig_conc.type is FieldType.decimal
+    assert (orig_conc.decimal_precision, orig_conc.decimal_scale) == (10, 3)
+    purity = lyo.fields["purity_pct"]
+    assert purity.type is FieldType.decimal
+    assert (purity.decimal_precision, purity.decimal_scale) == (5, 2)
+    assert lyo.fields["lyophilized_on"].type is FieldType.date
+    assert lyo.fields["expires_on"].type is FieldType.date
+    # Dry mass per vial lives in the core aliquot quantity/unit (e.g. mg, ug).
 
     pellet = schema.kinds["bacterial_pellet"]
     assert pellet.entity_kinds == ["plasmid", "bacterial_strain"]
@@ -911,6 +941,161 @@ def test_molbio_cell_line_parental_self_reference_is_usable(
     )
     report = ledger.check()
     assert report.passed, [result.name for result in report.failures]
+
+
+def test_protein_lyophilized_mass_aliquots_lineage_and_rules(
+    ledger_factory,
+) -> None:
+    """``protein_lyophilized`` supports mass aliquots, lineage, and MB06-MB08."""
+    ledger = ledger_factory(["proteins"], name="protein_lyo")
+    construct = ledger.entities.add(
+        "protein_construct",
+        name="GFP-His6",
+        values={"sequence": "MSKGEELFTG", "molecular_weight_da": 27000.0},
+    )
+    ledger.boxes.add("freezer", "M80")
+
+    # 1. Liquid prep -> lyophilized powder (--parent) with mg aliquots.
+    prep = ledger.stocks.add(
+        "protein_prep",
+        entity=construct["id"],
+        values={
+            "concentration_mg_ml": "2.500",
+            "buffer": "PBS pH 7.4, 5% trehalose",
+            "purification_id": "PUR-042",
+            "purity_pct": "96.50",
+        },
+        aliquots=1,
+        box="M80",
+        quantity=500,
+        unit="uL",
+    )
+    lyo = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        parent=prep["id"],
+        values={
+            "original_protein_conc_mg_ml": "2.500",
+            "purification_id": "PUR-042",
+            "purity_pct": "96.50",
+            "formulation": "PBS pH 7.4, 5% trehalose",
+            "reconstitution_solvent": "ddH2O",
+            "lyophilized_on": "2026-04-01",
+            "expires_on": "2028-04-01",
+        },
+        aliquots=2,
+        box="M80",
+        quantity=5,
+        unit="mg",
+    )
+    # Also verify a commercial powder stock with ug aliquots and no in-house fields.
+    commercial = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        values={
+            "supplier": "Acme Biotech",
+            "catalog_no": "AC-1001",
+            "lot_no": "L2026A",
+            "reconstitution_solvent": "20 mM Tris pH 8.0",
+            "expires_on": "2027-12-31",
+        },
+        aliquots=1,
+        box="M80",
+        quantity=100,
+        unit="ug",
+    )
+
+    view_rows = {
+        row["id"]: row
+        for row in ledger.driver.query(
+            "SELECT `id`, `parent_stock_id`, `quantity_in_stock`, `unit`, "
+            "`original_protein_conc_mg_ml`, `supplier` "
+            "FROM `v_stock_protein_lyophilized`"
+        )
+    }
+    assert view_rows[lyo["id"]]["parent_stock_id"] == prep["id"]
+    assert float(view_rows[lyo["id"]]["quantity_in_stock"]) == pytest.approx(10.0)
+    assert view_rows[lyo["id"]]["unit"] == "mg"
+    assert float(view_rows[lyo["id"]]["original_protein_conc_mg_ml"]) == pytest.approx(2.5)
+    assert float(view_rows[commercial["id"]]["quantity_in_stock"]) == pytest.approx(100.0)
+    assert view_rows[commercial["id"]]["unit"] == "ug"
+    assert view_rows[commercial["id"]]["supplier"] == "Acme Biotech"
+
+    # 2. Reconstitute one lyophilized vial into a new protein_prep (--source-aliquot)
+    #    and deplete the powder vial via aliquots.use.
+    vial_id = lyo["aliquots"][0]
+    reconstituted = ledger.stocks.add(
+        "protein_prep",
+        entity=construct["id"],
+        parent=lyo["id"],
+        source_aliquot=vial_id,
+        values={"concentration_mg_ml": "2.500", "buffer": "PBS pH 7.4, 5% trehalose"},
+        aliquots=1,
+        box="M80",
+        quantity=2000,
+        unit="uL",
+    )
+    reconst_row = ledger.driver.query(
+        "SELECT `parent_stock_id`, `source_aliquot_id` FROM `stock` WHERE `id` = %s",
+        (reconstituted["id"],),
+    )[0]
+    assert reconst_row == {
+        "parent_stock_id": lyo["id"],
+        "source_aliquot_id": vial_id,
+    }
+    ledger.aliquots.use(vial_id, 5, "mg", message="reconstituted in 2 mL ddH2O")
+    assert ledger.aliquots.show(vial_id)["status"] == "consumed"
+
+    report = ledger.check()
+    assert report.passed, [result.name for result in report.failures]
+    assert {"rule_MB06", "rule_MB07", "rule_MB08"} <= {
+        result.name for result in report.results
+    }
+
+    # 3. MB06, MB07, MB08 fail on invalid values.
+    bad_purity_low = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        values={"purity_pct": "0"},
+        aliquots=1,
+        box="M80",
+        quantity=1,
+        unit="mg",
+    )
+    bad_purity_high = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        values={"purity_pct": "105.00"},
+        aliquots=1,
+        box="M80",
+        quantity=1,
+        unit="mg",
+    )
+    bad_dates = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        values={"lyophilized_on": "2026-05-01", "expires_on": "2026-04-01"},
+        aliquots=1,
+        box="M80",
+        quantity=1,
+        unit="mg",
+    )
+    bad_conc = ledger.stocks.add(
+        "protein_lyophilized",
+        entity=construct["id"],
+        values={"original_protein_conc_mg_ml": "-1.000"},
+        aliquots=1,
+        box="M80",
+        quantity=1,
+        unit="mg",
+    )
+    assert bad_purity_low["id"] and bad_purity_high["id"]
+    assert bad_dates["id"] and bad_conc["id"]
+
+    failed = ledger.check()
+    assert not failed.passed
+    failed_names = {result.name for result in failed.failures}
+    assert {"rule_MB06", "rule_MB07", "rule_MB08"} <= failed_names
 
 
 # ---------------------------------------------------------------------------

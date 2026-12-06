@@ -85,9 +85,13 @@ Preset catalogue:
   uses the fixed status set of §1.1, so `base` declares no status vocabulary. Version 4 renamed the
   `grid96` kind to `grid8x12` with the same geometry (spec 5, ticket 30); the hand-run step is
   `migration/presets/base/3-to-4/`.
-- `proteins` (**version 4**, includes `base`) — entity `protein_construct` (sequence, length_aa,
-  mature_sequence, molecular_weight_da, pI, extinction coefficients as computed, tag) and stock
-  `protein_prep` (concentration_mg_ml, buffer, purification_id, purity_pct). It also owns the
+- `proteins` (**version 5**, includes `base`) — entity `protein_construct` (sequence, length_aa,
+  mature_sequence, molecular_weight_da, pI, extinction coefficients as computed, tag) and stocks
+  `protein_prep` (concentration_mg_ml, buffer, purification_id, purity_pct) and
+  `protein_lyophilized` (original_protein_conc_mg_ml, purification_id, purity_pct, formulation,
+  reconstitution_solvent, lyophilized_on, supplier, catalog_no, lot_no, expires_on; per-tube dry
+  mass lives in core `aliquot.quantity` + `unit` such as `mg`/`ug`, and lyophilization /
+  reconstitution lineage uses core `parent_stock_id`/`source_aliquot_id`). It also owns the
   `sequence_fields` mixin (nucleotide `sequence` + `length_bp`), which `plasmid` (`nucleic_acids`)
   loads through this part. Version 2 (ticket rq9) validates the alphabets: `protein_construct`'s
   `mature_sequence` carries `pattern: [ACDEFGHIKLMNPQRSTVWYXBZUO*]+` (IUPAC amino-acid codes plus
@@ -101,8 +105,11 @@ Preset catalogue:
   `entity_constructs.sequence`), so it gets its own `sequence` with the amino-acid pattern and the
   computed length column is renamed `length_bp` → `length_aa`; `plasmid` keeps the nucleotide
   `sequence_fields`. The step is `migration/presets/proteins/3-to-4/` (an in-place rename, no data
-  change). Included by the `molbio` bundle; `nucleic_acids` includes it because a plasmid points
-  at the protein design it expresses.
+  change). Version 5 (ticket `Tetramark-5l9`) adds `protein_lyophilized` and fail rules `MB06`
+  (`purity_pct` in `(0, 100]`), `MB07` (`expires_on >= lyophilized_on`), and `MB08`
+  (`original_protein_conc_mg_ml > 0`); the additive scripted step is
+  `migration/presets/proteins/4-to-5/`. Included by the `molbio` bundle; `nucleic_acids` includes
+  it because a plasmid points at the protein design it expresses.
 - `nucleic_acids` (**version 3**, includes `base`, `proteins`) — entities `plasmid` (sequence,
   backbone, resistance, ref `construct` → protein_construct with `lineage: true`) and `oligo`
   (sequence, direction fwd/rev, target, modification, purification, tm_c, `length_nt`/`gc_pct`
@@ -158,8 +165,8 @@ Preset catalogue:
   runs that step.
   Molbio has no per-tube fields: aliquots are equal portions of one stock, so a property belongs on
   the stock kind. The bundled rules moved with their tables and kept their ids: `MB01` (plasmid
-  sequence) → `nucleic_acids`, `MB02` (glycerol percentage) → `bacteria`, `MB03`/`MB04` (protein
-  preps/constructs) → `proteins`, `MB05` (DMSO) → `cell_culture`. Spec 3 removed the
+  sequence) → `nucleic_acids`, `MB02` (glycerol percentage) → `bacteria`, `MB03`/`MB04`/`MB06`–`MB08` (protein
+  preps/lyophilized stocks/constructs) → `proteins`, `MB05` (DMSO) → `cell_culture`. Spec 3 removed the
   per-stock-kind tube-field schema key entirely, so a molbio-1 ledger is upgraded by
   `migration/presets/molbio/1-to-2/` (and then `migration/spec/2-to-3/`), and a molbio-2 ledger by
   `migration/presets/molbio/2-to-3/` (plus `migration/presets/base/2-to-3/` for base's counter).

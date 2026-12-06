@@ -57,7 +57,7 @@ ORGANISM_PARTS = ("drosophila", "c_elegans", "zebrafish", "mouse")
 #: parts come before the bundle that lists them, depth first).
 ANGENET_VERSIONS = {
     "base": 6,
-    "proteins": 4,
+    "proteins": 5,
     "nucleic_acids": 3,
     "biosamples": 2,
     "drosophila": 2,
@@ -87,6 +87,7 @@ ANGENET_KINDS = {
     "oligo_stock",
     "protein_construct",
     "protein_prep",
+    "protein_lyophilized",
     # biosamples (the animal side)
     "animal_biosample",
     # drosophila
@@ -478,7 +479,7 @@ def test_cli_init_preset_angenet_creates_the_ledger_and_passes_check(
     )
     assert result.exit_code == 0, result.output
     assert "Created ledger angenetled" in result.output
-    assert "30 kinds" in result.output
+    assert "31 kinds" in result.output
 
     ledger = open_ledger(tmp_path / "angenetled")
     try:

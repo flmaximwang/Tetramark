@@ -1,11 +1,12 @@
 preset: proteins
-version: 4
+version: 5
 description: >-
   Protein designs and their purified preparations: one entity per amino-acid
-  sequence, with the extinction-coefficient formulas from zsqlab08, and the
-  prep stocks made from them. Included by the molbio bundle and, through
-  nucleic_acids (whose plasmid points at the design it expresses), by the
-  cellbio and angenet bundles. Adapted from BioManager (MIT).
+  sequence, with the extinction-coefficient formulas from zsqlab08, the liquid
+  prep stocks and the lyophilized protein powder stocks made from them.
+  Included by the molbio bundle and, through nucleic_acids (whose plasmid points
+  at the design it expresses), by the cellbio and angenet bundles. Adapted from
+  BioManager (MIT).
 
 include: [base]
 
@@ -131,6 +132,62 @@ kinds:
         scale: 2
         description: Estimated purity in percent (SDS-PAGE / SEC), when measured.
 
+  protein_lyophilized:
+    object: stock
+    description: >-
+      A lyophilized protein powder stock (in-house freeze-dried preparation or
+      commercial recombinant powder). Per-tube dry mass lives in the core
+      aliquot quantity and unit (e.g. mg, ug).
+    entity_kinds: [protein_construct]
+    fields:
+      original_protein_conc_mg_ml:
+        type: decimal
+        precision: 10
+        scale: 3
+        description: >-
+          Protein concentration before lyophilization, in mg/mL; combined with
+          per-tube mass to calculate the reconstitution volume for 1x original
+          buffer.
+      purification_id:
+        type: string
+        length: 64
+        description: Identifier of the purification run/record this stock belongs to.
+      purity_pct:
+        type: decimal
+        precision: 5
+        scale: 2
+        description: Estimated purity in percent (SDS-PAGE / SEC), when measured.
+      formulation:
+        type: string
+        length: 255
+        description: >-
+          Pre-lyophilization buffer and lyoprotectant formulation
+          (e.g. PBS pH 7.4, 5% trehalose).
+      reconstitution_solvent:
+        type: string
+        length: 128
+        description: >-
+          Recommended solvent or buffer for reconstitution
+          (e.g. ddH2O, 20 mM Tris pH 8.0).
+      lyophilized_on:
+        type: date
+        description: Date the preparation was lyophilized (ISO yyyy-mm-dd).
+      supplier:
+        type: string
+        length: 128
+        description: Vendor or external source for commercial/collaborator powder.
+      catalog_no:
+        type: string
+        length: 64
+        description: Vendor catalogue / part number.
+      lot_no:
+        type: string
+        length: 64
+        description: Vendor or production lot number.
+      expires_on:
+        type: date
+        description: Expiry date of the lyophilized stock (ISO yyyy-mm-dd); NULL when none.
+
 rules:
   - id: MB03
     description: protein preparations record a positive concentration when known
@@ -146,4 +203,29 @@ rules:
     sql: >-
       SELECT COUNT(*) FROM entity_protein_construct
       WHERE sequence IS NOT NULL AND molecular_weight_da IS NULL
+    expect: {single_value: 0}
+
+  - id: MB06
+    description: lyophilized protein purity percentage stays in (0, 100] when recorded
+    severity: fail
+    sql: >-
+      SELECT COUNT(*) FROM stock_protein_lyophilized
+      WHERE purity_pct IS NOT NULL AND (purity_pct <= 0 OR purity_pct > 100)
+    expect: {single_value: 0}
+
+  - id: MB07
+    description: a lyophilized protein stock cannot expire before it was lyophilized
+    severity: fail
+    sql: >-
+      SELECT COUNT(*) FROM stock_protein_lyophilized
+      WHERE lyophilized_on IS NOT NULL AND expires_on IS NOT NULL
+        AND expires_on < lyophilized_on
+    expect: {single_value: 0}
+
+  - id: MB08
+    description: lyophilized protein stocks record a positive pre-lyophilization concentration when known
+    severity: fail
+    sql: >-
+      SELECT COUNT(*) FROM stock_protein_lyophilized
+      WHERE original_protein_conc_mg_ml IS NOT NULL AND original_protein_conc_mg_ml <= 0
     expect: {single_value: 0}
