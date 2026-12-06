@@ -17,14 +17,8 @@ loaded with exactly the entity kinds it names - which is what the bundles do.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
-import yaml
-from typer.testing import CliRunner
 
-from tetramark.cli.app import app
 from tetramark.errors import LedgerError
 from tetramark.schema.loader import load_schema
 from tetramark.schema.model import (
@@ -35,47 +29,20 @@ from tetramark.schema.model import (
     SchemaError,
 )
 
-from conftest import REPO_PRESETS
-
-CELLBIO = REPO_PRESETS / "cellbio.yaml"
+from ._catalogue import (
+    BUNDLE_INCLUDE,
+    CELLBIO_NEW_KINDS,
+    CELLBIO_VERSIONS,
+    load_repo_preset,
+    ok_json,
+    preset_document,
+    repo_preset,
+    run,
+    table_names,
+)
 
 #: The parts the bundle includes, in file order.
-CELLBIO_PARTS = ("base", "nucleic_acids", "cell_culture", "immuno", "viral_vectors")
-
-#: Kinds the bundle adds on top of the molbio set.
-NEW_KINDS = {"antibody", "antibody_lot", "virus", "virus_prep", "cell_biosample"}
-
-
-def repo_preset(name: str) -> Path:
-    return REPO_PRESETS / f"{name}.yaml"
-
-
-def load_repo_preset(name: str):
-    return load_schema(
-        LedgerConfig(name="preset_test", presets=[str(repo_preset(name))])
-    )
-
-
-def base_args(ledger) -> list[str]:
-    return ["--ledger", str(ledger.path)]
-
-
-def run(ledger, *args: str):
-    return CliRunner().invoke(app, [*base_args(ledger), *args])
-
-
-def ok_json(ledger, *args: str):
-    result = run(ledger, *args, "--json")
-    assert result.exit_code == 0, result.output
-    return json.loads(result.output)
-
-
-def table_names(ledger) -> set[str]:
-    rows = ledger.driver.query(
-        "SELECT table_name AS name FROM information_schema.tables "
-        "WHERE table_schema = DATABASE()"
-    )
-    return {str(row["name"]) for row in rows}
+CELLBIO_PARTS = BUNDLE_INCLUDE["cellbio"]
 
 
 def tm_check(ledger):
@@ -89,29 +56,21 @@ def tm_check(ledger):
 
 def test_cellbio_is_a_bundle_of_shared_parts() -> None:
     """A bundle only includes parts: no kinds, mixins, rules or status sets."""
-    document = yaml.safe_load(CELLBIO.read_text(encoding="utf-8"))
+    document = preset_document("cellbio")
     assert document["preset"] == "cellbio"
-    assert document["version"] == 1
+    assert document["version"] == CELLBIO_VERSIONS["cellbio"]
     assert document["include"] == list(CELLBIO_PARTS)
     for key in ("kinds", "mixins", "rules", "status_sets"):
         assert key not in document, key
     # A part never includes a bundle.
     for part in CELLBIO_PARTS:
-        part_doc = yaml.safe_load(repo_preset(part).read_text(encoding="utf-8"))
+        part_doc = preset_document(part)
         for name in part_doc.get("include", []):
             assert name not in ("molbio", "cellbio", "angenet"), (part, name)
 
     schema = load_repo_preset("cellbio")
-    assert schema.preset_versions == {
-        "base": 6,
-        "proteins": 5,
-        "nucleic_acids": 3,
-        "cell_culture": 3,
-        "immuno": 2,
-        "viral_vectors": 2,
-        "cellbio": 1,
-    }
-    assert NEW_KINDS <= set(schema.kinds)
+    assert schema.preset_versions == CELLBIO_VERSIONS
+    assert CELLBIO_NEW_KINDS <= set(schema.kinds)
     # The cell-side biosample comes from cell_culture (option (a)), not from
     # the angenet-only biosamples part.
     assert "biosamples" not in CELLBIO_PARTS
@@ -120,8 +79,7 @@ def test_cellbio_is_a_bundle_of_shared_parts() -> None:
 
 def test_new_parts_credit_biomanager_in_their_description() -> None:
     for part in ("immuno", "viral_vectors", "biosamples", "cellbio"):
-        document = yaml.safe_load(repo_preset(part).read_text(encoding="utf-8"))
-        description = document["description"].strip()
+        description = preset_document(part)["description"].strip()
         assert description.endswith("Adapted from BioManager (MIT)."), part
         assert "Included by the" in description or part == "cellbio", part
 
@@ -264,7 +222,7 @@ def test_loader_refuses_an_entity_kinds_entry_that_is_not_loaded() -> None:
     assert "kinds.animal_biosample.entity_kinds" in message
     assert "'fly_line' is not an entity kind" in message
 
-    document = yaml.safe_load(repo_preset("biosamples").read_text(encoding="utf-8"))
+    document = preset_document("biosamples")
     assert document["kinds"]["animal_biosample"]["entity_kinds"] == [
         "fly_line",
         "worm_strain",
@@ -273,7 +231,7 @@ def test_loader_refuses_an_entity_kinds_entry_that_is_not_loaded() -> None:
     ]
 
 
-def test_biosamples_loads_with_the_organism_parts_it_names(tmp_path: Path) -> None:
+def test_biosamples_loads_with_the_organism_parts_it_names(tmp_path) -> None:
     """Loaded as angenet loads it (with the organism parts), the part is valid."""
     stub = tmp_path / "organism_stub.yaml"
     stub.write_text(
@@ -349,7 +307,7 @@ def test_cellbio_init_creates_the_tables_and_passes_check(ledger_factory) -> Non
     """Verify bullet 1: ``tm init --preset cellbio`` builds and validates."""
     ledger = ledger_factory(["cellbio"], name="cellbio_init", real_init=True)
     tables = table_names(ledger)
-    for kind in NEW_KINDS | {"cell_line", "cell_vial", "plasmid", "oligo"}:
+    for kind in CELLBIO_NEW_KINDS | {"cell_line", "cell_vial", "plasmid", "oligo"}:
         object_type = ledger.schema.kinds[kind].object.value
         assert f"{object_type}_{kind}" in tables, kind
         assert f"v_{object_type}_{kind}" in tables, kind
@@ -652,7 +610,7 @@ def test_cellbio_and_molbio_load_together(ledger_factory) -> None:
     )
     kinds = set(ledger.schema.kinds)
     # cellbio adds the immuno/viral kinds; molbio adds the bacteria kinds.
-    assert NEW_KINDS <= kinds
+    assert CELLBIO_NEW_KINDS <= kinds
     assert {"bacterial_strain", "bacterial_glycerol", "bacterial_pellet"} <= kinds
     assert "animal_biosample" not in kinds
     copies = ledger.path / "presets"

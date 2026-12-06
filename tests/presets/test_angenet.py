@@ -19,101 +19,40 @@ genotyping it splits into per-genotype × sex stocks linked through the core
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
-import yaml
 from typer.testing import CliRunner
 
 from tetramark.cli.app import app
 from tetramark.core.ledger import open as open_ledger
-from tetramark.schema.loader import list_presets, load_schema
+from tetramark.schema.loader import list_presets
 from tetramark.schema.model import (
+    FIXED_STATUSES,
     FieldType,
     GeometryType,
-    LedgerConfig,
     ObjectType,
 )
 
 from conftest import FACTORY_AUTHOR, REPO_PRESETS
 
-ANGENET = REPO_PRESETS / "angenet.yaml"
-
-#: The parts the bundle includes, in file order.
-ANGENET_PARTS = (
-    "base",
-    "nucleic_acids",
-    "biosamples",
-    "drosophila",
-    "c_elegans",
-    "zebrafish",
-    "mouse",
+from ._catalogue import (
+    ANGENET_KINDS,
+    ANGENET_VERSIONS,
+    BUNDLE_INCLUDE,
+    EXPECTED_VERSIONS,
+    ORGANISM_PARTS,
+    PART_KINDS,
+    load_repo_preset,
+    ok,
+    ok_json,
+    preset_document,
+    run,
+    table_names,
 )
 
-ORGANISM_PARTS = ("drosophila", "c_elegans", "zebrafish", "mouse")
-
-#: ``preset_versions`` a ``--preset angenet`` ledger records (loader order: the
-#: parts come before the bundle that lists them, depth first).
-ANGENET_VERSIONS = {
-    "base": 6,
-    "proteins": 5,
-    "nucleic_acids": 3,
-    "biosamples": 2,
-    "drosophila": 2,
-    "c_elegans": 2,
-    "zebrafish": 2,
-    "mouse": 2,
-    "angenet": 1,
-}
-
-#: What the bundle loads: base plus nucleic acids (and proteins below it), the
-#: animal biosample and the four organism parts.  Cell kinds are *not* included.
-ANGENET_KINDS = {
-    # base v4
-    "item",
-    "lot",
-    "grid9x9",
-    "grid8x12",
-    "rack",
-    "shelf",
-    "freezer",
-    "drawer",
-    "incubator",
-    # nucleic_acids (+ proteins through it)
-    "plasmid",
-    "plasmid_prep",
-    "oligo",
-    "oligo_stock",
-    "protein_construct",
-    "protein_prep",
-    "protein_lyophilized",
-    # biosamples (the animal side)
-    "animal_biosample",
-    # drosophila
-    "fly_line",
-    "fly_culture",
-    # c_elegans
-    "worm_strain",
-    "worm_culture",
-    "worm_cryo",
-    # zebrafish
-    "fish_line",
-    "fish_group",
-    "fish_clutch",
-    "fish_sperm_cryo",
-    # mouse
-    "mouse_strain",
-    "mouse_cohort",
-    "mouse_sperm_cryo",
-    "mouse_embryo_cryo",
-    "cage",
-}
-
-#: Spec 6: every aliquot of every organism kind uses the one fixed status
-#: set (spec 1.1).  The detailed life state is a stock property instead:
-#: ``fate`` on the mouse/fish/fly stocks, ``condition`` on the worm culture.
-FIXED_STATUSES = ["pending", "stored", "missing", "consumed"]
+#: The parts the bundle includes, in file order.
+ANGENET_PARTS = BUNDLE_INCLUDE["angenet"]
 
 #: The optional life-cycle properties the organism parts carry.
 ANIMAL_FATE = ["euthanized", "found_dead", "transferred", "cancelled"]
@@ -124,48 +63,6 @@ WORM_CONDITION = ["growing", "starved", "contaminated"]
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def repo_preset(name: str) -> Path:
-    return REPO_PRESETS / f"{name}.yaml"
-
-
-def preset_document(name: str) -> dict:
-    return yaml.safe_load(repo_preset(name).read_text(encoding="utf-8"))
-
-
-def load_repo_preset(name: str):
-    return load_schema(
-        LedgerConfig(name="preset_test", presets=[str(repo_preset(name))])
-    )
-
-
-def base_args(ledger) -> list[str]:
-    return ["--ledger", str(ledger.path)]
-
-
-def run(ledger, *args: str):
-    return CliRunner().invoke(app, [*base_args(ledger), *args])
-
-
-def ok(ledger, *args: str):
-    result = run(ledger, *args)
-    assert result.exit_code == 0, result.output
-    return result
-
-
-def ok_json(ledger, *args: str):
-    result = run(ledger, *args, "--json")
-    assert result.exit_code == 0, result.output
-    return json.loads(result.output)
-
-
-def table_names(ledger) -> set[str]:
-    rows = ledger.driver.query(
-        "SELECT table_name AS name FROM information_schema.tables "
-        "WHERE table_schema = DATABASE()"
-    )
-    return {str(row["name"]) for row in rows}
 
 
 def statuses_for(schema, kind: str) -> list[str]:
@@ -188,7 +85,7 @@ def test_angenet_is_a_bundle_of_organism_parts() -> None:
     """A bundle only includes parts: no kinds, mixins, rules or status sets."""
     document = preset_document("angenet")
     assert document["preset"] == "angenet"
-    assert document["version"] == 1
+    assert document["version"] == ANGENET_VERSIONS["angenet"]
     assert document["include"] == list(ANGENET_PARTS)
     for key in ("kinds", "mixins", "rules", "status_sets"):
         assert key not in document, key
@@ -225,7 +122,7 @@ def test_angenet_is_a_bundle_of_organism_parts() -> None:
     # loads with the fixed status set.
     assert schema.status_sets == {}
     assert "status_sets" not in base
-    for part in ("drosophila", "c_elegans", "zebrafish", "mouse", "biosamples"):
+    for part in (*ORGANISM_PARTS, "biosamples"):
         part_doc = preset_document(part)
         assert part_doc["include"] == ["base"], part
         assert "status_sets" not in part_doc, part
@@ -250,28 +147,13 @@ def test_organism_parts_credit_biomanager_and_name_their_bundle() -> None:
 
 def test_each_organism_part_loads_alone_with_its_kinds() -> None:
     """A part is self-contained: its include closure is base, nothing else."""
-    expected = {
-        "drosophila": {"fly_line", "fly_culture"},
-        "c_elegans": {"worm_strain", "worm_culture", "worm_cryo"},
-        "zebrafish": {
-            "fish_line",
-            "fish_group",
-            "fish_clutch",
-            "fish_sperm_cryo",
-        },
-        "mouse": {
-            "mouse_strain",
-            "mouse_cohort",
-            "mouse_sperm_cryo",
-            "mouse_embryo_cryo",
-            "cage",
-        },
-    }
-    base_kinds = set(preset_document("base")["kinds"])
-    for part, kinds in expected.items():
+    for part in ORGANISM_PARTS:
         schema = load_repo_preset(part)
-        assert set(schema.kinds) == base_kinds | kinds, part
-        assert schema.preset_versions == {"base": 6, part: 2}
+        assert set(schema.kinds) == PART_KINDS[part], part
+        assert schema.preset_versions == {
+            "base": EXPECTED_VERSIONS["base"],
+            part: EXPECTED_VERSIONS[part],
+        }
         assert all(rule.sql.strip().upper().startswith("SELECT") for rule in schema.rules)
 
 
@@ -305,7 +187,7 @@ def test_organism_kinds_match_the_design() -> None:
     fly = schema.kinds["fly_culture"]
     assert fly.object is ObjectType.stock
     assert fly.entity_kinds == ["fly_line"]
-    assert statuses_for(schema, "fly_culture") == FIXED_STATUSES
+    assert statuses_for(schema, "fly_culture") == list(FIXED_STATUSES)
     assert set(fly.fields) == {
         "temperature_c",
         "generation",
@@ -327,7 +209,7 @@ def test_organism_kinds_match_the_design() -> None:
     # -- worm strain: a plate culture with its condition and a cryo stock ------
     worm = schema.kinds["worm_culture"]
     assert worm.entity_kinds == ["worm_strain"]
-    assert statuses_for(schema, "worm_culture") == FIXED_STATUSES
+    assert statuses_for(schema, "worm_culture") == list(FIXED_STATUSES)
     assert set(worm.fields) == {
         "temperature_c",
         "plate_type",
@@ -339,7 +221,7 @@ def test_organism_kinds_match_the_design() -> None:
     assert "dam" not in worm.fields and "sire" not in worm.fields
     worm_cryo = schema.kinds["worm_cryo"]
     assert worm_cryo.entity_kinds == ["worm_strain"]
-    assert statuses_for(schema, "worm_cryo") == FIXED_STATUSES
+    assert statuses_for(schema, "worm_cryo") == list(FIXED_STATUSES)
     assert set(worm_cryo.fields) == {
         "frozen_on",
         "method",
@@ -367,18 +249,18 @@ def test_organism_kinds_match_the_design() -> None:
         "sire",
     }
     for kind_name in ("fish_group", "fish_clutch"):
-        assert statuses_for(schema, kind_name) == FIXED_STATUSES, kind_name
+        assert statuses_for(schema, kind_name) == list(FIXED_STATUSES), kind_name
         assert schema.kinds[kind_name].entity_kinds == ["fish_line"], kind_name
     assert schema.kinds["fish_group"].fields["density_per_l"].type is FieldType.decimal
     assert schema.kinds["fish_clutch"].fields["embryo_count"].type is FieldType.int
     assert schema.kinds["fish_clutch"].fields["larvae_count"].type is FieldType.int
-    assert statuses_for(schema, "fish_sperm_cryo") == FIXED_STATUSES
+    assert statuses_for(schema, "fish_sperm_cryo") == list(FIXED_STATUSES)
     assert "fish_embryo_cryo" not in schema.kinds
 
     # -- mouse: cohorts, sperm + embryo cryo, and the cage box kind -----------
     cohort = schema.kinds["mouse_cohort"]
     assert cohort.entity_kinds == ["mouse_strain"]
-    assert statuses_for(schema, "mouse_cohort") == FIXED_STATUSES
+    assert statuses_for(schema, "mouse_cohort") == list(FIXED_STATUSES)
     assert set(cohort.fields) == {
         "birth_on",
         "sex",
@@ -394,7 +276,7 @@ def test_organism_kinds_match_the_design() -> None:
         assert sex.values == ["f", "m", "u"], kind_name
         assert kind.fields["genotype"].type is FieldType.text, kind_name
     for kind_name in ("mouse_sperm_cryo", "mouse_embryo_cryo"):
-        assert statuses_for(schema, kind_name) == FIXED_STATUSES, kind_name
+        assert statuses_for(schema, kind_name) == list(FIXED_STATUSES), kind_name
         assert schema.kinds[kind_name].entity_kinds == ["mouse_strain"], kind_name
     assert "embryo_stage" in schema.kinds["mouse_embryo_cryo"].fields
     assert "embryo_stage" not in schema.kinds["mouse_sperm_cryo"].fields
@@ -479,7 +361,7 @@ def test_cli_init_preset_angenet_creates_the_ledger_and_passes_check(
     )
     assert result.exit_code == 0, result.output
     assert "Created ledger angenetled" in result.output
-    assert "31 kinds" in result.output
+    assert f"{len(ANGENET_KINDS)} kinds" in result.output
 
     ledger = open_ledger(tmp_path / "angenetled")
     try:

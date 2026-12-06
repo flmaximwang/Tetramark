@@ -7,8 +7,9 @@ error (``cd`` into the ledger) and P7 behaviour (a parent workspace file is
 ignored).  Everything else would silently resurrect the old fixture layer.
 
 Dolt-free: the whole module runs in the fast lane.  The scan is textual on the
-test modules (``tests/*.py``); the fixture builders under ``tests/data/`` are
-not collected and drive *pinned legacy checkouts* whose own API predates 0.5.0.
+test modules (``tests/**/*.py``, reported by their path relative to
+``tests/``); the fixture builders under ``tests/data/`` are not collected and
+drive *pinned legacy checkouts* whose own API predates 0.5.0.
 """
 
 from __future__ import annotations
@@ -28,7 +29,9 @@ MIGRATION_GUARD_TESTS = frozenset(
     {
         "test_ledger_resolution.py",  # P4: workspace.yaml before any ledger
         "test_cli_ledger_resolution.py",  # P4 through the CLI
-        "test_migrate.py",  # P7: open_target ignores a parent workspace.yaml
+        # P7: open_target ignores a parent workspace.yaml (the migration tests
+        # now live in tests/migrations/).
+        "migrations/test_runner.py",
     }
 )
 
@@ -42,15 +45,17 @@ def _test_modules() -> list[Path]:
     """Every test module except this guard (its own text names the patterns)."""
     return [
         path
-        for path in sorted(TESTS.glob("*.py"))
-        if path.name != Path(__file__).name
+        for path in sorted(TESTS.rglob("*.py"))
+        if "__pycache__" not in path.parts
+        and "data" not in path.relative_to(TESTS).parts
+        and path.relative_to(TESTS).as_posix() != Path(__file__).name
     ]
 
 
 def test_no_test_builds_the_removed_workspace_class() -> None:
     """No test imports or constructs the deleted ``Workspace`` API."""
     offenders = [
-        path.name
+        path.relative_to(TESTS).as_posix()
         for path in _test_modules()
         if "tetramark.driver.workspace" in path.read_text(encoding="utf-8")
         or "Workspace.create" in path.read_text(encoding="utf-8")
@@ -62,7 +67,7 @@ def test_no_test_builds_the_removed_workspace_class() -> None:
 def test_only_the_migration_guard_tests_write_workspace_yaml() -> None:
     """A 0.4 layout may only be built to test the P4/P7 guards."""
     writers = [
-        path.name
+        path.relative_to(TESTS).as_posix()
         for path in _test_modules()
         if '"workspace.yaml").write_text' in path.read_text(encoding="utf-8")
         or "workspace.yaml').write_text" in path.read_text(encoding="utf-8")
@@ -79,7 +84,7 @@ def test_no_test_runs_the_removed_workspace_command() -> None:
     """No test invokes ``tm workspace ...``: the command group is gone (P3)."""
     command = re.compile(r"['\"]workspace['\"]\s*,")
     offenders = [
-        path.name
+        path.relative_to(TESTS).as_posix()
         for path in _test_modules()
         if command.search(path.read_text(encoding="utf-8"))
     ]
@@ -89,7 +94,7 @@ def test_no_test_runs_the_removed_workspace_command() -> None:
 def test_only_the_documented_tests_mention_the_workspace_env_var() -> None:
     """``$TETRAMARK_WORKSPACE`` exists only as a proven-ignored legacy name."""
     mentions = {
-        path.name
+        path.relative_to(TESTS).as_posix()
         for path in _test_modules()
         if "TETRAMARK_WORKSPACE" in path.read_text(encoding="utf-8")
     }

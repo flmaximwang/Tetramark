@@ -24,9 +24,9 @@ question, so everything the spec fixes is proved here:
 * ``--dry-run`` collects the statements and writes nothing, ``--no-commit``
   keeps the row and the event together in the working set.
 
-The spec-8 fixture comes from ``tests/test_migrate.py`` because the migration
-step is what makes a pre-upgrade ``use`` reversible; the contradictory-evidence
-case of that fixture lives there too.
+The spec-8 fixture comes from ``tests/migrations/_helpers.py`` because the
+migration step is what makes a pre-upgrade ``use`` reversible; the
+contradictory-evidence case of that fixture lives there too.
 """
 
 from __future__ import annotations
@@ -913,7 +913,7 @@ def test_a_pre_upgrade_use_is_reversible_after_migration(
     ledger_factory, script_env: dict[str, str]
 ) -> None:
     """Rules 1-3 on a real spec-8 fixture: the migration only adds the column."""
-    from test_migrate import SPEC_8_TO_9, event_rows, run_python, spec8_ledger
+    from migrations._helpers import SPEC_8_TO_9, event_rows, run_python, spec8_ledger
 
     ledger, alq, _other = spec8_ledger(ledger_factory, name="revert-spec8")
     # Written through the ordinary API, which works on spec 8: only the

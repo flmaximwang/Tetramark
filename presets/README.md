@@ -274,7 +274,7 @@ zsqlab table or the entity.
 8. Record the decision in the part's `description:`/comments if the include direction or the home
    of a shared mixin was arguable.
 
-Then run the tests: `uv run pytest -q -n 2 tests/test_presets.py tests/test_cellbio.py`.
+Then run the tests: `uv run pytest -q -n 2 tests/presets/`.
 
 ## What is not modelled
 
