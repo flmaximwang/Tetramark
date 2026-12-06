@@ -10,7 +10,7 @@ from rich.console import Console
 
 from tetramark.cli.aliquot import run_add_aliquots
 from tetramark.cli.form_commands import run_add_form_command
-from tetramark.cli.list_columns import resolve_list_columns
+from tetramark.cli.list_columns import resolve_list_columns, resolve_list_sort
 from tetramark.cli.messages import stock_add_message
 from tetramark.cli.notes import (
     APPEND_HELP,
@@ -26,7 +26,12 @@ from tetramark.cli.options import (
     resolve_ledger,
     write_command,
 )
-from tetramark.cli.output import emit_read, output_format, short_uuid_columns_for
+from tetramark.cli.output import (
+    emit_read,
+    output_format,
+    short_uuid_columns_for,
+    sort_rows,
+)
 from tetramark.cli.related import related_lines, without_related
 from tetramark.ops.render import render_stock_aliquots
 from tetramark.schema.ddl import CORE_COLUMNS, STOCK_VIEW_COLUMNS
@@ -49,6 +54,9 @@ STOCK_LIST_COLUMNS: tuple[str, ...] = (
 STOCK_LIST_COMPANION_COLUMNS: frozenset[str] = frozenset(
     {"object", "aliases", "alias_list"}
 )
+
+#: Non-kind columns of ``tm stock list`` whose values sort numerically.
+STOCK_LIST_NUMERIC_COLUMNS: frozenset[str] = frozenset({"aliquots_in_stock"})
 
 
 @stock_app.command("add")
@@ -255,6 +263,12 @@ def list_stocks_command(
         help="Hide default columns; repeatable and comma-separated. At least "
         "one column stays visible.",
     ),
+    sort: list[str] = typer.Option(
+        [],
+        "--sort",
+        help="Sort rows by column(s): COLUMN, +COLUMN/COLUMN:asc, or "
+        "-COLUMN/COLUMN:desc; repeatable and comma-separated.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print JSON."),
 ) -> None:
     """List stocks: every stock by default, active or not; --available-only
@@ -263,16 +277,28 @@ def list_stocks_command(
     """
     ledger = resolve_ledger(ctx)
     try:
+        base_allowed = (
+            set(CORE_COLUMNS["stock"])
+            | set(STOCK_VIEW_COLUMNS)
+            | STOCK_LIST_COMPANION_COLUMNS
+        )
         visible, customized = resolve_list_columns(
             ledger,
             object_type="stock",
             kind_name=kind,
             default=STOCK_LIST_COLUMNS,
-            base_allowed=set(CORE_COLUMNS["stock"])
-            | set(STOCK_VIEW_COLUMNS)
-            | STOCK_LIST_COMPANION_COLUMNS,
+            base_allowed=base_allowed,
             columns=columns,
             hide_columns=hide_columns,
+        )
+        sort_keys, numeric_columns = resolve_list_sort(
+            ledger,
+            object_type="stock",
+            kind_name=kind,
+            default=STOCK_LIST_COLUMNS,
+            base_allowed=base_allowed,
+            base_numeric=STOCK_LIST_NUMERIC_COLUMNS,
+            sort=sort,
         )
         rows = ledger.stocks.ls(
             kind,
@@ -280,6 +306,8 @@ def list_stocks_command(
             where_any=where_any,
             available_only=available_only,
         )
+        if sort_keys:
+            rows = sort_rows(rows, sort_keys, numeric_columns=numeric_columns)
         emit_read(
             rows,
             fmt=output_format(ctx, as_json),

@@ -149,13 +149,14 @@ fields, so it filters its own core columns and types its ordered values itself (
 
 ```sh
 tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] \
-  [--columns NAMES ...] [--hide-columns NAMES ...] [--json]
+  [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] [--json]
 tm stock list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...] \
-  [--columns NAMES ...] [--hide-columns NAMES ...] [--json]
+  [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] [--json]
 tm box list [--kind KIND] [--where FILTER ...] [--where-any FILTER ...] \
-  [--columns NAMES ...] [--hide-columns NAMES ...] [--json]
+  [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] [--json]
 tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock] \
-  [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] [--json]
+  [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] \
+  [--sort KEYS ...] [--json]
 tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--with-rewrite] \
   [--available-only] [--columns NAMES ...] [--hide-columns NAMES ...] [--json]
 ```
@@ -288,6 +289,21 @@ works on all five commands.
 - Table mode shortens every UUID-bearing id column (`id`, `entity_id`, `parent_stock_id`,
   `source_aliquot_id`, `stock_id`, `box_id`, `parent_box_id`) to a unique prefix of at least 8
   characters; `csv` and `json` keep the full 36-character UUID, and a non-UUID id passes through.
+
+## List sorting (`--sort`)
+
+```sh
+tm entity|stock|aliquot|box list ... [--sort KEYS ...]
+```
+
+The four list verbs take repeatable, comma-separated `--sort` keys: `COLUMN`, `+COLUMN` or
+`COLUMN:asc` sorts ascending; `-COLUMN` or `COLUMN:desc` sorts descending (case-insensitive).
+`--sort` accepts the same column set as `--columns`/`--hide-columns` (real field names, never table
+headers such as `*notes`) and can sort by hidden or non-default columns. Sorting applies identically
+to `table`, `csv`, and `--json`. Numeric columns sort numerically; text sorts case-insensitively
+with exact-case tie-breaking; missing values (`null` and empty `aliases`) always sort last; ties
+preserve the default listing order. Unknown columns, invalid directions, mixed `+/-` and
+`:asc`/`:desc`, or conflicting directions on one column raise a usage error (exit 2).
 
 ## Entities
 

@@ -17,7 +17,8 @@ import datetime as dt
 import io
 import json
 from collections.abc import Collection, Mapping, Sequence
-from decimal import Decimal
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import typer
@@ -32,6 +33,7 @@ from tetramark.errors import UsageError
 __all__ = [
     "FORMATS",
     "NOTES_COLUMNS",
+    "SortKey",
     "UUID_COLUMNS",
     "emit_payload",
     "emit_read",
@@ -41,9 +43,12 @@ __all__ = [
     "notes_cell",
     "output_format",
     "parse_column_names",
+    "parse_sort_keys",
     "resolve_columns",
+    "resolve_sort_keys",
     "short_uuid_columns_for",
     "short_uuid_ids",
+    "sort_rows",
 ]
 
 FORMATS: tuple[str, ...] = ("table", "json", "csv")
@@ -322,6 +327,210 @@ def resolve_columns(
 def short_uuid_columns_for(columns: Sequence[str]) -> tuple[str, ...]:
     """Return the subset of ``columns`` that hold object ids for table shortening."""
     return tuple(name for name in columns if name in UUID_COLUMNS)
+
+
+# ---------------------------------------------------------------------------
+# Row sorting (--sort)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SortKey:
+    """One parsed ``--sort`` key: column name and sort direction."""
+
+    column: str
+    descending: bool = False
+
+
+def parse_sort_keys(raw: Sequence[str], *, option: str = "--sort") -> list[SortKey]:
+    """Parse repeatable and/or comma-separated sort keys, preserving order.
+
+    Each entry is ``COLUMN``, ``+COLUMN``/``COLUMN:asc`` (ascending) or
+    ``-COLUMN``/``COLUMN:desc`` (descending); direction suffixes are
+    case-insensitive.  Empty entries, invalid directions, combining a prefix
+    sign with a direction suffix, or repeating a column with conflicting
+    directions all raise :class:`UsageError`.
+    """
+    keys: list[SortKey] = []
+    seen: dict[str, bool] = {}
+    conflicts: list[str] = []
+    for item in raw:
+        parts = str(item).split(",")
+        for part in parts:
+            token = part.strip()
+            if not token:
+                raise UsageError(f"{option}: empty sort key in {item!r}")
+
+            prefix_dir: bool | None = None
+            if token[0] in ("+", "-"):
+                prefix_dir = token[0] == "-"
+                body = token[1:].strip()
+            else:
+                body = token
+
+            suffix_dir: bool | None = None
+            if ":" in body:
+                col_part, sep, dir_part = body.partition(":")
+                del sep
+                col_name = col_part.strip()
+                direction = dir_part.strip().lower()
+                if not col_name:
+                    raise UsageError(f"{option}: empty column name in {token!r}")
+                if direction == "asc":
+                    suffix_dir = False
+                elif direction == "desc":
+                    suffix_dir = True
+                else:
+                    raise UsageError(
+                        f"{option}: invalid sort direction in {token!r}; "
+                        "expected 'asc' or 'desc'"
+                    )
+            else:
+                col_name = body
+
+            if not col_name:
+                raise UsageError(f"{option}: empty column name in {token!r}")
+            if prefix_dir is not None and suffix_dir is not None:
+                raise UsageError(
+                    f"{option}: cannot combine +/- prefix and :asc/:desc suffix "
+                    f"in {token!r}"
+                )
+
+            descending = (
+                prefix_dir
+                if prefix_dir is not None
+                else (suffix_dir if suffix_dir is not None else False)
+            )
+            if col_name in seen:
+                if seen[col_name] != descending and col_name not in conflicts:
+                    conflicts.append(col_name)
+                continue
+            seen[col_name] = descending
+            keys.append(SortKey(column=col_name, descending=descending))
+
+    if conflicts:
+        raise UsageError(
+            f"{option}: conflicting sort direction for column(s): "
+            f"{', '.join(conflicts)}"
+        )
+    return keys
+
+
+def resolve_sort_keys(
+    sort: Sequence[str],
+    *,
+    allowed: Collection[str],
+) -> list[SortKey]:
+    """Parse and validate ``--sort`` keys against ``allowed`` column names."""
+    keys = parse_sort_keys(sort, option="--sort")
+    if not keys:
+        return []
+    allowed_set = set(allowed)
+    unknown = [key.column for key in keys if key.column not in allowed_set]
+    if unknown:
+        raise UsageError(
+            f"unknown column(s) for --sort: {', '.join(unknown)}"
+        )
+    return keys
+
+
+def _is_missing_sort_value(value: Any) -> bool:
+    """Whether ``value`` is absent and should sort last in either direction."""
+    if value is None:
+        return True
+    if isinstance(value, (list, tuple)) and len(value) == 0:
+        return True
+    return False
+
+
+def _sort_key_value(value: Any, *, numeric: bool) -> tuple[int, Any]:
+    """Convert a non-missing cell value into a total-order comparison key.
+
+    Rank 0 holds ``Decimal`` values (booleans, ints, floats, decimals, and
+    numeric strings on numeric columns); rank 1 holds ``(casefold, raw)`` text
+    pairs (strings and ISO dates/datetimes); rank 2 holds tuples of text pairs
+    (non-empty lists such as ``aliases``); rank 3 holds JSON-dumped dicts.
+    Disjoint ranks prevent ``TypeError`` when a multi-kind column mixes types.
+    """
+    if isinstance(value, bool):  # before int: bool is an int subclass
+        return (0, Decimal(1 if value else 0))
+    if isinstance(value, int):
+        return (0, Decimal(value))
+    if isinstance(value, Decimal):
+        if value.is_finite():
+            return (0, value)
+        text = str(value)
+        return (1, (text.casefold(), text))
+    if isinstance(value, float):
+        try:
+            dec = Decimal(str(value))
+            if dec.is_finite():
+                return (0, dec)
+        except InvalidOperation:
+            pass
+        text = str(value)
+        return (1, (text.casefold(), text))
+    if numeric and isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            try:
+                dec = Decimal(stripped)
+                if dec.is_finite():
+                    return (0, dec)
+            except InvalidOperation:
+                pass
+    if isinstance(value, dt.datetime):
+        iso = value.isoformat(sep=" ")
+        return (1, (iso.casefold(), iso))
+    if isinstance(value, dt.date):
+        iso = value.isoformat()
+        return (1, (iso.casefold(), iso))
+    if isinstance(value, (list, tuple)):
+        return (2, tuple((str(item).casefold(), str(item)) for item in value))
+    if isinstance(value, dict):
+        dumped = json.dumps(
+            value, sort_keys=True, ensure_ascii=False, default=json_default
+        )
+        return (3, (dumped.casefold(), dumped))
+    text = str(value)
+    return (1, (text.casefold(), text))
+
+
+def sort_rows(
+    rows: Sequence[Mapping[str, Any]],
+    keys: Sequence[SortKey],
+    *,
+    numeric_columns: Collection[str] = (),
+) -> list[dict[str, Any]]:
+    """Return a stably sorted copy of ``rows`` according to ``keys``.
+
+    Missing values (``None`` and empty lists) always sort last, in both
+    ascending and descending order.  Ties preserve the input order (each
+    listing's default database ordering).
+    """
+    result = [dict(row) for row in rows]
+    if not keys or len(result) <= 1:
+        return result
+    numeric_set = set(numeric_columns)
+    for key in reversed(keys):
+        col = key.column
+        is_numeric = col in numeric_set
+        present: list[dict[str, Any]] = []
+        missing: list[dict[str, Any]] = []
+        for row in result:
+            value = row.get(col)
+            if _is_missing_sort_value(value):
+                missing.append(row)
+            else:
+                present.append(row)
+        present.sort(
+            key=lambda row, c=col, num=is_numeric: _sort_key_value(
+                row.get(c), numeric=num
+            ),
+            reverse=key.descending,
+        )
+        result = present + missing
+    return result
 
 
 # ---------------------------------------------------------------------------
