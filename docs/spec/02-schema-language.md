@@ -26,7 +26,7 @@ kinds:
       backbone: {type: string}
       resistance: {type: enum, values: [amp, kan, cm, spec, tet]}
       construct: {type: ref, to: protein_construct, lineage: true}  # FK → entity_protein_construct; a lineage edge
-  plasmid_prep:
+  plasmid_solution:
     object: stock
     entity_kinds: [plasmid]      # no statuses: every aliquot uses the fixed set (§1.1)
     fields:

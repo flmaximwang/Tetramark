@@ -85,9 +85,9 @@ Preset catalogue:
   uses the fixed status set of §1.1, so `base` declares no status vocabulary. Version 4 renamed the
   `grid96` kind to `grid8x12` with the same geometry (spec 5, ticket 30); the hand-run step is
   `migration/presets/base/3-to-4/`.
-- `proteins` (**version 5**, includes `base`) — entity `protein_construct` (sequence, length_aa,
+- `proteins` (**version 6**, includes `base`) — entity `protein_construct` (sequence, length_aa,
   mature_sequence, molecular_weight_da, pI, extinction coefficients as computed, tag) and stocks
-  `protein_prep` (concentration_mg_ml, buffer, purification_id, purity_pct) and
+  `protein_solution` (concentration_mg_ml, buffer, purification_id, purity_pct) and
   `protein_lyophilized` (original_protein_conc_mg_ml, purification_id, purity_pct, formulation,
   reconstitution_solvent, lyophilized_on, supplier, catalog_no, lot_no, expires_on; per-tube dry
   mass lives in core `aliquot.quantity` + `unit` such as `mg`/`ug`, and lyophilization /
@@ -108,17 +108,20 @@ Preset catalogue:
   change). Version 5 (ticket `Tetramark-5l9`) adds `protein_lyophilized` and fail rules `MB06`
   (`purity_pct` in `(0, 100]`), `MB07` (`expires_on >= lyophilized_on`), and `MB08`
   (`original_protein_conc_mg_ml > 0`); the additive scripted step is
-  `migration/presets/proteins/4-to-5/`. Included by the `molbio` bundle; `nucleic_acids` includes
+  `migration/presets/proteins/4-to-5/`. Version 6 (ticket `Tetramark-cfk`) renames `protein_prep`
+  to `protein_solution` (updating `MB03` accordingly); the scripted rename step is
+  `migration/presets/proteins/5-to-6/`. Included by the `molbio` bundle; `nucleic_acids` includes
   it because a plasmid points at the protein design it expresses.
-- `nucleic_acids` (**version 3**, includes `base`, `proteins`) — entities `plasmid` (sequence,
+- `nucleic_acids` (**version 4**, includes `base`, `proteins`) — entities `plasmid` (sequence,
   backbone, resistance, ref `construct` → protein_construct with `lineage: true`) and `oligo`
   (sequence, direction fwd/rev, target, modification, purification, tm_c, `length_nt`/`gc_pct`
-  computed from the sequence); stocks `plasmid_prep` (concentration_ng_ul, prep_method,
+  computed from the sequence); stocks `plasmid_solution` (concentration_ng_ul, prep_method,
   elution_buffer) and `oligo_stock` (concentration_um, solvent). Version 2
   (ticket rq9) adds `pattern: [ACGTURYKMSWBDHVN]+` to `oligo.sequence`; its step is
   `migration/presets/nucleic_acids/1-to-2/`, which requires proteins already at 2. Version 3 drops
-  the `statuses:` keys: the preps and oligo tubes use the fixed status set. Included by `molbio`,
-  `cellbio` and `angenet`.
+  the `statuses:` keys: the solutions and oligo tubes use the fixed status set. Version 4 (ticket
+  `Tetramark-cfk`) renames `plasmid_prep` to `plasmid_solution`; the scripted rename step is
+  `migration/presets/nucleic_acids/3-to-4/`. Included by `molbio`, `cellbio` and `angenet`.
 - `bacteria` (**version 2**, includes `base`, `nucleic_acids`) — entity `bacterial_strain` (genotype,
   species, source); stocks `bacterial_glycerol` (entity_kinds plasmid|bacterial_strain; strain,
   medium, batch, glycerol_pct **on the stock**) and `bacterial_pellet` (culture volume, OD600,

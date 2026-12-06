@@ -895,8 +895,8 @@ declare it).
 `--where-any FILTER` (no short flag; the four lists, `tm find` and Python `where_any=`) is the one
 **OR group** of an invocation: a row must satisfy every `--where` filter **and** at least one
 `--where-any` filter, as in
-`tm stock list --where 'kind=plasmid_prep' --where-any 'resistance=kan' --where-any 'resistance=amp'`
-(which reads as `kind=plasmid_prep AND (resistance=kan OR resistance=amp)`) or
+`tm stock list --where 'kind=plasmid_solution' --where-any 'resistance=kan' --where-any 'resistance=amp'`
+(which reads as `kind=plasmid_solution AND (resistance=kan OR resistance=amp)`) or
 `tm aliquot list --where 'quantity>=100' --where 'created_at>=2026-01-01' --where-any 'label~^cl'
 --where-any 'label~^ctl'`.
 Without `--where-any` nothing changes. The group takes the same syntax, operators, coercion, type

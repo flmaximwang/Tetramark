@@ -1,8 +1,8 @@
 preset: nucleic_acids
-version: 3
+version: 4
 description: >-
-  Nucleic-acid designs and the tubes that hold them: plasmids and their
-  preparations, plus synthetic oligos and their stock tubes. Included by the
+  Nucleic-acid designs and the tubes that hold them: plasmids and their DNA
+  solutions, plus synthetic oligos and their stock tubes. Included by the
   molbio, cellbio and angenet bundles. Adapted from BioManager (MIT).
 
 # proteins is included because ``plasmid.construct`` points at a
@@ -45,16 +45,16 @@ kinds:
         length: 64
         description: Tags encoded on the plasmid, if different from the construct design.
 
-  plasmid_prep:
+  plasmid_solution:
     object: stock
-    description: A plasmid DNA preparation made from a bacterial culture.
+    description: A plasmid DNA solution prepared from a bacterial culture.
     entity_kinds: [plasmid]
     fields:
       concentration_ng_ul:
         type: decimal
         precision: 12
         scale: 2
-        description: DNA concentration measured for the preparation, in ng/µL.
+        description: DNA concentration measured for the solution, in ng/µL.
       prep_method:
         type: string
         length: 64

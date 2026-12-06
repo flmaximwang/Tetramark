@@ -1370,8 +1370,9 @@ def write_proteins_v3_presets(directory: Path) -> Path:
     part is the current spec-6 copy.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("base", "bacteria", "cell_culture", "nucleic_acids", "molbio"):
+    for name in ("base", "bacteria", "cell_culture", "molbio"):
         shutil.copyfile(REPO_PRESETS / f"{name}.yaml", directory / f"{name}.yaml")
+    shutil.copyfile(NUCLEIC_ACIDS_3, directory / "nucleic_acids.yaml")
     shutil.copyfile(PROTEINS_3, directory / "proteins.yaml")
     return directory / "molbio.yaml"
 
@@ -1415,9 +1416,10 @@ def write_proteins_v3_base_5_presets(directory: Path) -> Path:
     this ledger, naming the manual base step.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("bacteria", "cell_culture", "nucleic_acids", "molbio"):
+    for name in ("bacteria", "cell_culture", "molbio"):
         shutil.copyfile(REPO_PRESETS / f"{name}.yaml", directory / f"{name}.yaml")
     shutil.copyfile(BASE_5, directory / "base.yaml")
+    shutil.copyfile(NUCLEIC_ACIDS_3, directory / "nucleic_acids.yaml")
     shutil.copyfile(PROTEINS_3, directory / "proteins.yaml")
     return directory / "molbio.yaml"
 
@@ -2026,6 +2028,25 @@ PROTEINS_4_TO_5 = (
 PROTEINS_5 = PROTEINS_4_TO_5.parent / "proteins-5.yaml"
 
 
+PROTEINS_5_TO_6 = (
+    ROOT / "migration" / "presets" / "proteins" / "5-to-6" / "migrate.py"
+)
+
+
+PROTEINS_6 = PROTEINS_5_TO_6.parent / "proteins-6.yaml"
+
+
+NUCLEIC_ACIDS_3_TO_4 = (
+    ROOT / "migration" / "presets" / "nucleic_acids" / "3-to-4" / "migrate.py"
+)
+
+
+NUCLEIC_ACIDS_3 = NUCLEIC_ACIDS_3_TO_4.parent / "nucleic_acids-3.yaml"
+
+
+NUCLEIC_ACIDS_4 = NUCLEIC_ACIDS_3_TO_4.parent / "nucleic_acids-4.yaml"
+
+
 PROTEINS_V4_VERSIONS = {
     "bacteria": 2,
     "base": 6,
@@ -2036,10 +2057,50 @@ PROTEINS_V4_VERSIONS = {
 }
 
 
+PROTEINS_V5_VERSIONS = {
+    "bacteria": 2,
+    "base": 6,
+    "cell_culture": 3,
+    "molbio": 3,
+    "nucleic_acids": 3,
+    "proteins": 5,
+}
+
+
+NUCLEIC_ACIDS_V3_VERSIONS = {
+    "bacteria": 2,
+    "base": 6,
+    "cell_culture": 3,
+    "molbio": 3,
+    "nucleic_acids": 3,
+    "proteins": 6,
+}
+
+
 def write_proteins_v4_presets(directory: Path) -> Path:
-    """The current closure with proteins pinned at v4 (frozen proteins-4.yaml)."""
+    """The spec-6+ closure with proteins pinned at v4 and nucleic_acids at v3."""
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("base", "bacteria", "cell_culture", "nucleic_acids", "molbio"):
+    for name in ("base", "bacteria", "cell_culture", "molbio"):
         shutil.copyfile(REPO_PRESETS / f"{name}.yaml", directory / f"{name}.yaml")
+    shutil.copyfile(NUCLEIC_ACIDS_3, directory / "nucleic_acids.yaml")
     shutil.copyfile(PROTEINS_4, directory / "proteins.yaml")
+    return directory / "molbio.yaml"
+
+
+def write_proteins_v5_presets(directory: Path) -> Path:
+    """The spec-6+ closure with proteins pinned at v5 and nucleic_acids at v3."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("base", "bacteria", "cell_culture", "molbio"):
+        shutil.copyfile(REPO_PRESETS / f"{name}.yaml", directory / f"{name}.yaml")
+    shutil.copyfile(NUCLEIC_ACIDS_3, directory / "nucleic_acids.yaml")
+    shutil.copyfile(PROTEINS_5, directory / "proteins.yaml")
+    return directory / "molbio.yaml"
+
+
+def write_nucleic_acids_v3_presets(directory: Path) -> Path:
+    """The current closure with nucleic_acids pinned at v3 (frozen nucleic_acids-3.yaml)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("base", "bacteria", "cell_culture", "proteins", "molbio"):
+        shutil.copyfile(REPO_PRESETS / f"{name}.yaml", directory / f"{name}.yaml")
+    shutil.copyfile(NUCLEIC_ACIDS_3, directory / "nucleic_acids.yaml")
     return directory / "molbio.yaml"

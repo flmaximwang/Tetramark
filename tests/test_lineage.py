@@ -7,7 +7,7 @@ same code path a user takes:
 
     protein_construct ← plasmid ← bacterial_glycerol stock
                                  ← bacterial_pellet stock (parent_stock_id)
-                                 ← plasmid_prep stock (source_aliquot_id)
+                                 ← plasmid_solution stock (source_aliquot_id)
 
 plus a ``cell_line`` with a ``parental`` line.  A ledger with a custom preset
 covers the "two ``lineage`` refs reach one node" diamond, since the bundled
@@ -160,7 +160,7 @@ def fixture(ledger) -> dict:
         ledger,
         "stock",
         "add",
-        "plasmid_prep",
+        "plasmid_solution",
         "--entity",
         plasmid["id"],
         "--source-aliquot",
@@ -442,7 +442,7 @@ def test_up_down_and_depth_trim_the_walk(
 
     # --up --depth 1 from the derived stock: entity + source aliquot.
     first = ok(ledger, "lineage", ids["prep"], "--up", "--depth", "1").splitlines()
-    assert first[0].startswith("plasmid_prep ")
+    assert first[0].startswith("plasmid_solution ")
     assert sorted(line.strip().split()[1] for line in first[1:]) == [
         "entity",
         "source_aliquot",
@@ -770,7 +770,7 @@ def test_lineage_respects_the_session_branch(cli_env: None, ledger_factory) -> N
         "feature",
         "stock",
         "add",
-        "protein_prep",
+        "protein_solution",
         "--entity",
         design["id"],
         "--set",

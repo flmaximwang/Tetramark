@@ -1,0 +1,7 @@
+# proteins 5 -> 6: rename stock kind protein_prep to protein_solution.
+#
+# The diff planner renames stock_protein_prep -> stock_protein_solution,
+# rewrites stock.kind discriminator values, drops the old v_stock_protein_prep
+# view, creates v_stock_protein_solution, and updates constraints in place.
+stock:
+  protein_prep: protein_solution

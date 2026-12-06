@@ -17,9 +17,9 @@ stay one global namespace.
 | part | version | kinds | molbio | cellbio | angenet |
 |---|---|:-:|:-:|:-:|:-:|
 | `base` | 6 | item, lot; boxes grid9x9, grid8x12, rack, shelf, freezer, drawer, incubator | ✓ | ✓ | ✓ |
-| `nucleic_acids` | 3 | plasmid, plasmid_prep, oligo, oligo_stock | ✓ | ✓ | ✓ |
+| `nucleic_acids` | 4 | plasmid, plasmid_solution, oligo, oligo_stock | ✓ | ✓ | ✓ |
 | `bacteria` | 2 | bacterial_strain, bacterial_glycerol, bacterial_pellet | ✓ | | |
-| `proteins` | 5 | protein_construct, protein_prep, protein_lyophilized | ✓ | ✓ | ✓ |
+| `proteins` | 6 | protein_construct, protein_solution, protein_lyophilized | ✓ | ✓ | ✓ |
 | `cell_culture` | 3 | cell_line, cell_vial, cell_pellet, cell_biosample | ✓ | ✓ | |
 | `immuno` | 2 | antibody, antibody_lot | | ✓ | |
 | `viral_vectors` | 2 | virus, virus_prep | | ✓ | |
@@ -41,7 +41,7 @@ The bundles:
 
 A bundle's own version counts only its `include:` list, so a bundle that keeps the same parts keeps
 its version; every part it includes carries its own counter (the table above). A `molbio` ledger at
-version 3 therefore records `base: 6`, `proteins: 5`, `nucleic_acids: 3`, `bacteria: 2`,
+version 3 therefore records `base: 6`, `proteins: 6`, `nucleic_acids: 4`, `bacteria: 2`,
 `cell_culture: 3` and `molbio: 3` in `ledger_meta.preset_versions`.
 
 Each part's `description:` says what it covers and which bundles include it. New parts start at
@@ -73,7 +73,7 @@ older preset steps (`base/2-to-3`, `molbio/2-to-3`, `cell_culture`/`library`) �
 v3 copies those steps install. A spec-4/base-2 ledger (e.g. molbio-2) follows: `spec/4-to-5`, then
 `base/2-to-3` and `molbio/2-to-3`, then `base/3-to-4`.
 
-`proteins` is at **version 5** and `nucleic_acids` at **version 3**. Their v2/v3 lineage dropped
+`proteins` is at **version 6** and `nucleic_acids` at **version 4**. Their v2/v3 lineage dropped
 the `statuses:` key (the fixed status set) and made the bundled sequence fields validate their
 alphabet (ticket rq9): `sequence_fields.sequence` (a plasmid's DNA) and `oligo.sequence` take IUPAC
 nucleotide codes (`[ACGTURYKMSWBDHVN]+`), and `mature_sequence` takes IUPAC amino-acid codes
@@ -99,6 +99,11 @@ with fail rules `MB06` (`purity_pct` in `(0, 100]`), `MB07` (`expires_on >= lyop
 `MB08` (`original_protein_conc_mg_ml > 0`). The additive scripted step is
 `migration/presets/proteins/4-to-5/`.
 
+`proteins` v6 and `nucleic_acids` v4 (ticket `Tetramark-cfk`) rename `protein_prep` to
+`protein_solution` and `plasmid_prep` to `plasmid_solution` so the liquid stock names pair
+cleanly with `protein_lyophilized` and describe the physical form directly. The scripted rename
+steps are `migration/presets/proteins/5-to-6/` and `migration/presets/nucleic_acids/3-to-4/`.
+
 ## The include graph
 
 ```
@@ -110,8 +115,8 @@ base
 ├── zebrafish              (fish_line, fish_group, fish_clutch, fish_sperm_cryo)
 ├── mouse                  (mouse_strain, mouse_cohort, mouse_sperm_cryo,
 │                           mouse_embryo_cryo; box cage)
-└── proteins               (sequence_fields mixin; protein_construct, protein_prep, protein_lyophilized)
-    └── nucleic_acids      (plasmid, plasmid_prep, oligo, oligo_stock)
+└── proteins               (sequence_fields mixin; protein_construct, protein_solution, protein_lyophilized)
+    └── nucleic_acids      (plasmid, plasmid_solution, oligo, oligo_stock)
         ├── bacteria       (bacterial_strain, bacterial_glycerol, bacterial_pellet)
         ├── cell_culture   (cell_line, cell_vial, cell_pellet, cell_biosample)
         └── viral_vectors  (virus, virus_prep)
@@ -233,14 +238,14 @@ even though a stock has one `parent_stock_id` column.
   (the amino-acid design), `oligo` (the sequence you ordered), `cell_line` (the line), `bacterial_strain`
   (the genotype), `antibody` (the reagent's design), `virus` (the vector design). An entity has no
   location, quantity or status.
-- A **stock kind** is one physical form of it: `plasmid_prep` (DNA in a tube), `oligo_stock` (a
+- A **stock kind** is one physical form of it: `plasmid_solution` (DNA in a tube), `oligo_stock` (a
   resuspended primer), `bacterial_glycerol` (frozen cells), `cell_vial` (frozen cells of a line),
   `cell_pellet` (harvested cells), `antibody_lot` (a vial of one lot), `virus_prep` (one production
   batch), `cell_biosample`/`animal_biosample` (material taken from a line). Every stock kind names
   the `entity_kinds:` it can hold; the aliquots are the tubes and they all use the one fixed status
   set (spec §2.4).
 
-The sugars in the names are deliberate: `bacterial_glycerol`, not `bacterial`; `plasmid_prep`, not
+The sugars in the names are deliberate: `bacterial_glycerol`, not `bacterial`; `plasmid_solution`, not
 `plasmid`; `antibody_lot`, not `antibody`. A short kind name must never be mistaken for the old
 zsqlab table or the entity.
 

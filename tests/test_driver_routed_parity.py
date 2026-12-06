@@ -510,7 +510,7 @@ def test_stock_list_integer_columns_with_a_live_cached_server(
     )
     try:
         entity = ledger.entities.add("plasmid", name="pUC19")
-        ledger.stocks.add("plasmid_prep", entity=entity["id"], aliquots=2)
+        ledger.stocks.add("plasmid_solution", entity=entity["id"], aliquots=2)
         local = ledger.stocks.ls()
     finally:
         ledger.close()

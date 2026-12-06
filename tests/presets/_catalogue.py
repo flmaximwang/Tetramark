@@ -63,9 +63,9 @@ LOADABLE_PARTS = tuple(part for part in PARTS if part != "biosamples")
 #: declared one, so those parts are one version further on.
 PART_VERSIONS = {
     "base": 6,
-    "nucleic_acids": 3,
+    "nucleic_acids": 4,
     "bacteria": 2,
-    "proteins": 5,
+    "proteins": 6,
     "cell_culture": 3,
     "immuno": 2,
     "viral_vectors": 2,
@@ -139,8 +139,8 @@ BASE_KINDS = {
     "incubator",
 }
 
-PROTEIN_KINDS = {"protein_construct", "protein_prep", "protein_lyophilized"}
-NUCLEIC_KINDS = {"plasmid", "plasmid_prep", "oligo", "oligo_stock"}
+PROTEIN_KINDS = {"protein_construct", "protein_solution", "protein_lyophilized"}
+NUCLEIC_KINDS = {"plasmid", "plasmid_solution", "oligo", "oligo_stock"}
 BACTERIA_KINDS = {"bacterial_strain", "bacterial_glycerol", "bacterial_pellet"}
 CELL_KINDS = {"cell_line", "cell_vial", "cell_pellet", "cell_biosample"}
 IMMUNO_KINDS = {"antibody", "antibody_lot"}

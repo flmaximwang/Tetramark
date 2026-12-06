@@ -7,13 +7,12 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from tetramark.cli.app import app
 from tetramark.core.ledger import open as open_ledger
 from tetramark.schema.tests_gen import run_check
-
-from conftest import REPO_PRESETS
 
 from ._helpers import (
     base_args,
@@ -32,9 +31,16 @@ from ._helpers import (
 
 
 @pytest.mark.fast
-def test_proteins_4_to_5_frozen_copy_matches_repo_preset() -> None:
-    """The frozen proteins-5.yaml shipped with 4-to-5 matches presets/proteins.yaml."""
-    assert PROTEINS_5.read_bytes() == (REPO_PRESETS / "proteins.yaml").read_bytes()
+def test_proteins_4_to_5_frozen_copy_is_v5() -> None:
+    """The frozen proteins-5.yaml shipped with 4-to-5 stays pinned at v5."""
+    doc = yaml.safe_load(PROTEINS_5.read_text(encoding="utf-8"))
+    assert doc["preset"] == "proteins"
+    assert doc["version"] == 5
+    assert set(doc["kinds"]) == {
+        "protein_construct",
+        "protein_prep",
+        "protein_lyophilized",
+    }
 
 
 def test_proteins_4_to_5_adds_protein_lyophilized_and_rules(

@@ -238,7 +238,7 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     )
     assert construct["name"] == "C1"
     stock = run_json(
-        "stock", "add", "protein_prep", "--entity", "c1",
+        "stock", "add", "protein_solution", "--entity", "c1",
         "--set", "concentration_mg_ml=1.5", "--aliquots", "2",
         "--box", "BOX-2", "--slot", "A1", "--slot", "A2",
         "--quantity", "100", "--unit", "ul",
@@ -255,7 +255,7 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     assert "· stored" in stock_cards.output
     run("stock", "edit", stock_id, "--set", "buffer=TE")
     assert "buffer" in run("stock", "show", stock_id).output
-    filtered = run_json("stock", "list", "protein_prep", "--where", "buffer=TE")
+    filtered = run_json("stock", "list", "protein_solution", "--where", "buffer=TE")
     assert [row["id"] for row in filtered] == [stock_id]
     assert any(
         row["id"] == stock_id for row in run_json("stock", "list")
@@ -264,7 +264,7 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     # tm parent / tm child (spec 6.7): read A's parents, set B as A's parent
     # through both command forms, report the pair, then clear it again.
     second_prep = run_json(
-        "stock", "add", "protein_prep", "--entity", "c1", "--aliquots", "0"
+        "stock", "add", "protein_solution", "--entity", "c1", "--aliquots", "0"
     )
     parent_id = second_prep["id"]
     parent_set = run_json("parent", stock_id, parent_id, "--set")
@@ -443,7 +443,7 @@ def test_command_reference_object_and_read_flows(docs_env: Path) -> None:
     scratch_stock = run_json(
         "stock",
         "add",
-        "protein_prep",
+        "protein_solution",
         "--entity",
         construct["id"],
         "--set",
@@ -659,7 +659,7 @@ def test_migration_recipe_explicit_ids_and_csv_roundtrip(
         "--box", "WFL-08-01", "--slot", "A2",
     )
     prep = run_json(
-        "stock", "add", "plasmid_prep", "--id", "0826FP21", "--entity", plasmid_id,
+        "stock", "add", "plasmid_solution", "--id", "0826FP21", "--entity", plasmid_id,
         "--set", "prep_method=miniprep",
         "--box", "WFL-08-02", "--slot", "A1",
     )
@@ -697,7 +697,7 @@ def test_migration_recipe_explicit_ids_and_csv_roundtrip(
         .output.splitlines()
     )
     prep_count = len(
-        run("--format", "csv", "stock", "list", "plasmid_prep").output.splitlines()
+        run("--format", "csv", "stock", "list", "plasmid_solution").output.splitlines()
     )
     assert (construct_count, plasmid_count, bacterial_count, prep_count) == (2, 2, 2, 2)
 
@@ -708,7 +708,7 @@ def test_migration_recipe_explicit_ids_and_csv_roundtrip(
         "protein_construct.csv",
         "plasmid.csv",
         "bacterial_glycerol.csv",
-        "plasmid_prep.csv",
+        "plasmid_solution.csv",
         "bacterial_pellet.csv",
         "boxes.csv",
         "aliquots.csv",

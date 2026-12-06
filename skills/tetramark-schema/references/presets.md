@@ -14,9 +14,9 @@ and its include closure into `<ledger>/presets/`, which is what the ledger opens
 | part | version | kinds |
 |---|---|---|
 | `base` | 6 | entity `item`; stock `lot`; boxes `grid9x9`, `grid8x12`, `rack`, `shelf`, `freezer`, `drawer`, `incubator` |
-| `nucleic_acids` | 3 | entities `plasmid`, `oligo`; stocks `plasmid_prep`, `oligo_stock` |
+| `nucleic_acids` | 4 | entities `plasmid`, `oligo`; stocks `plasmid_solution`, `oligo_stock` |
 | `bacteria` | 2 | entity `bacterial_strain`; stocks `bacterial_glycerol`, `bacterial_pellet` |
-| `proteins` | 5 | entity `protein_construct`; stocks `protein_prep`, `protein_lyophilized`; mixin `sequence_fields` |
+| `proteins` | 6 | entity `protein_construct`; stocks `protein_solution`, `protein_lyophilized`; mixin `sequence_fields` |
 | `cell_culture` | 3 | entity `cell_line`; stocks `cell_vial`, `cell_pellet`, `cell_biosample` |
 | `immuno` | 2 | entity `antibody`; stock `antibody_lot` |
 | `viral_vectors` | 2 | entity `virus`; stock `virus_prep` |
@@ -108,9 +108,9 @@ carries the amino-acid pattern itself, and its computed length is `length_aa`.
 |---|---|---|---|
 | `bacterial_glycerol` | `bacteria` | `plasmid`, `bacterial_strain` | `strain` (required), `medium`, `batch`, `glycerol_pct` (default 15) |
 | `bacterial_pellet` | `bacteria` | `plasmid`, `bacterial_strain` | `culture_volume_ml`, `od600`, `induction` (enum), `induction_temp_c` |
-| `plasmid_prep` | `nucleic_acids` | `plasmid` | `concentration_ng_ul`, `prep_method`, `elution_buffer` |
+| `plasmid_solution` | `nucleic_acids` | `plasmid` | `concentration_ng_ul`, `prep_method`, `elution_buffer` |
 | `oligo_stock` | `nucleic_acids` | `oligo` | `concentration_um`, `solvent` |
-| `protein_prep` | `proteins` | `protein_construct` | `concentration_mg_ml`, `buffer`, `purification_id`, `purity_pct` |
+| `protein_solution` | `proteins` | `protein_construct` | `concentration_mg_ml`, `buffer`, `purification_id`, `purity_pct` |
 | `protein_lyophilized` | `proteins` | `protein_construct` | `original_protein_conc_mg_ml`, `purification_id`, `purity_pct`, `formulation`, `reconstitution_solvent`, `lyophilized_on`, `supplier`, `catalog_no`, `lot_no`, `expires_on` |
 | `cell_vial` | `cell_culture` | `cell_line` | `passage`, `medium`, `freezing_medium`, `cells_per_vial`, `dmso_pct`, `selection`, `mycoplasma` + test date |
 | `cell_pellet` | `cell_culture` | `cell_line`, `plasmid` | `cell_count`, `passage`, `transfection`, `harvested_on` |
@@ -128,7 +128,7 @@ harvest.
 |---|---|---|
 | `MB01` | fail | a plasmid with a protein construct has a sequence |
 | `MB02` | fail | `bacterial_glycerol.glycerol_pct` is between 0 and 50 |
-| `MB03` | fail | protein-prep concentration is > 0 when set |
+| `MB03` | fail | protein-solution concentration is > 0 when set |
 | `MB04` | info | protein constructs with a sequence record `molecular_weight_da` |
 | `MB05` | fail | `cell_vial.dmso_pct` is between 0 and 100 |
 | `MB06` | fail | `protein_lyophilized.purity_pct` is in `(0, 100]` when set |

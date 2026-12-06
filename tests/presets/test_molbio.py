@@ -220,14 +220,14 @@ def test_molbio_stock_kinds_match_the_old_ledgers() -> None:
     assert (glycerol.decimal_precision, glycerol.decimal_scale) == (5, 2)
     assert glycerol.default == 15
 
-    assert schema.kinds["plasmid_prep"].entity_kinds == ["plasmid"]
-    assert "concentration_ng_ul" in schema.kinds["plasmid_prep"].fields
-    assert "prep_method" in schema.kinds["plasmid_prep"].fields
+    assert schema.kinds["plasmid_solution"].entity_kinds == ["plasmid"]
+    assert "concentration_ng_ul" in schema.kinds["plasmid_solution"].fields
+    assert "prep_method" in schema.kinds["plasmid_solution"].fields
 
-    assert schema.kinds["protein_prep"].entity_kinds == ["protein_construct"]
-    assert "concentration_mg_ml" in schema.kinds["protein_prep"].fields
-    assert "buffer" in schema.kinds["protein_prep"].fields
-    assert "purification_id" in schema.kinds["protein_prep"].fields
+    assert schema.kinds["protein_solution"].entity_kinds == ["protein_construct"]
+    assert "concentration_mg_ml" in schema.kinds["protein_solution"].fields
+    assert "buffer" in schema.kinds["protein_solution"].fields
+    assert "purification_id" in schema.kinds["protein_solution"].fields
 
     lyo = schema.kinds["protein_lyophilized"]
     assert lyo.object is ObjectType.stock
@@ -440,9 +440,9 @@ def test_protein_lyophilized_mass_aliquots_lineage_and_rules(
     )
     ledger.boxes.add("freezer", "M80")
 
-    # 1. Liquid prep -> lyophilized powder (--parent) with mg aliquots.
+    # 1. Liquid solution -> lyophilized powder (--parent) with mg aliquots.
     prep = ledger.stocks.add(
-        "protein_prep",
+        "protein_solution",
         entity=construct["id"],
         values={
             "concentration_mg_ml": "2.500",
@@ -506,11 +506,11 @@ def test_protein_lyophilized_mass_aliquots_lineage_and_rules(
     assert view_rows[commercial["id"]]["unit"] == "ug"
     assert view_rows[commercial["id"]]["supplier"] == "Acme Biotech"
 
-    # 2. Reconstitute one lyophilized vial into a new protein_prep (--source-aliquot)
+    # 2. Reconstitute one lyophilized vial into a new protein_solution (--source-aliquot)
     #    and deplete the powder vial via aliquots.use.
     vial_id = lyo["aliquots"][0]
     reconstituted = ledger.stocks.add(
-        "protein_prep",
+        "protein_solution",
         entity=construct["id"],
         parent=lyo["id"],
         source_aliquot=vial_id,

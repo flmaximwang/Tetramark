@@ -213,8 +213,8 @@ tm find [QUERY] [-E|--regex] [--where FILTER ...] [--where-any FILTER ...] [--wi
   declare is dropped; a kind with no surviving alternative contributes no rows. Errors name the
   option (`invalid regular expression in the --where-any filter 'name~['`, `unknown field(s) 'nope'
   in --where-any`). Without `--where-any` nothing changes. For example,
-  `tm stock list --where 'kind=plasmid_prep' --where-any 'resistance=kan' --where-any 'resistance=amp'`
-  reads `kind=plasmid_prep AND (resistance=kan OR resistance=amp)`.
+  `tm stock list --where 'kind=plasmid_solution' --where-any 'resistance=kan' --where-any 'resistance=amp'`
+  reads `kind=plasmid_solution AND (resistance=kan OR resistance=amp)`.
 - Valid fields: the object's core filter columns (`id`, `kind`, `name` for entity/box, `created_at`,
   `notes`, plus `entity_id`/`parent_stock_id`/`source_aliquot_id` for stock and
   `parent_box_id`/`parent_slot` for box) and the fields of the kinds in scope. A listing only reads

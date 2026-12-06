@@ -169,7 +169,7 @@ tm stock list --where 'strain~BL21' --where 'medium=LB'   # filters AND (all sto
 tm stock list --where 'od600>=2'              # ordered comparison: OD 2 or more
 tm entity list --where 'name!~GFP'            # negation: every name without GFP
 # AND a (B or C): every --where and only one OR group of --where-any
-tm stock list --where 'kind=plasmid_prep' --where-any 'resistance=kan' --where-any 'resistance=amp'
+tm stock list --where 'kind=plasmid_solution' --where-any 'resistance=kan' --where-any 'resistance=amp'
 ```
 
 Use `tm find` when you have a handle (id, alias, name or a piece of kind text); `-E` is the same

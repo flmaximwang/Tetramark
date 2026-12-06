@@ -1,9 +1,9 @@
 preset: proteins
-version: 5
+version: 6
 description: >-
   Protein designs and their purified preparations: one entity per amino-acid
   sequence, with the extinction-coefficient formulas from zsqlab08, the liquid
-  prep stocks and the lyophilized protein powder stocks made from them.
+  solution stocks and the lyophilized protein powder stocks made from them.
   Included by the molbio bundle and, through nucleic_acids (whose plasmid points
   at the design it expresses), by the cellbio and angenet bundles. Adapted from
   BioManager (MIT).
@@ -108,16 +108,16 @@ kinds:
         length: 16
         description: Affinity/purification tag appended to the design (e.g. 6H, SUMO, MBP).
 
-  protein_prep:
+  protein_solution:
     object: stock
-    description: A purified protein preparation derived from a pellet or culture.
+    description: A purified protein solution stock derived from a pellet, culture or reconstituted powder.
     entity_kinds: [protein_construct]
     fields:
       concentration_mg_ml:
         type: decimal
         precision: 10
         scale: 3
-        description: Protein concentration of the preparation, in mg/mL.
+        description: Protein concentration of the solution, in mg/mL.
       buffer:
         type: string
         length: 128
@@ -125,7 +125,7 @@ kinds:
       purification_id:
         type: string
         length: 64
-        description: Identifier of the purification run/record this prep belongs to.
+        description: Identifier of the purification run/record this stock belongs to.
       purity_pct:
         type: decimal
         precision: 5
@@ -190,10 +190,10 @@ kinds:
 
 rules:
   - id: MB03
-    description: protein preparations record a positive concentration when known
+    description: protein solutions record a positive concentration when known
     severity: fail
     sql: >-
-      SELECT COUNT(*) FROM stock_protein_prep
+      SELECT COUNT(*) FROM stock_protein_solution
       WHERE concentration_mg_ml IS NOT NULL AND concentration_mg_ml <= 0
     expect: {single_value: 0}
 

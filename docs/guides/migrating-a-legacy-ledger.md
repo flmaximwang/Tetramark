@@ -171,8 +171,8 @@ done
 | `entity_plasmids` | 15 | entity | `plasmid` | `entity_uuid` → `id`; `sequence`, `plasmid_backbone` → `backbone`, `construct_uuid` → `construct`, `description`, `notes`. |
 | `stock_registry` | 42 | — | — | Same tube as the kind table below; the registry disappears (stock + aliquot carry the position). |
 | `stock_bacteria` | 27 | stock | `bacterial_glycerol` | `stock_uid` → `id`; `entity_uuid` → `entity_id`; `strain`, `batch`, `notes`; `box`+`row`+`col` → box/slot. |
-| `stock_plasmids` | 15 | stock | `plasmid_prep` | It is a DNA preparation, not a bacterial stock. `stock_uid` → `id`; `entity_uuid` → `entity_id`; `sample_type`/`stock_type`/`batch` → `notes` or local fields. |
-| `stock_proteins` | 0 | stock | `protein_prep` | Empty in zsqlab08; maps directly if data exists (`entity_uuid` → a `protein_construct`). |
+| `stock_plasmids` | 15 | stock | `plasmid_solution` | It is a DNA solution, not a bacterial stock. `stock_uid` → `id`; `entity_uuid` → `entity_id`; `sample_type`/`stock_type`/`batch` → `notes` or local fields. |
+| `stock_proteins` | 0 | stock | `protein_solution` | Empty in zsqlab08; maps directly if data exists (`entity_uuid` → a `protein_construct`). |
 | `box_01`, `box_02` | 81 each | box | `grid9x9` | Names `WFL-08-01`, `WFL-08-02`; slots are the old `row`+`col`. |
 
 Columns that do **not** migrate:
@@ -283,8 +283,8 @@ exports/
   plasmid.csv            # id,kind,name,sequence,construct,backbone,resistance,... ,alias
   bacterial_glycerol.csv # id,kind,entity_id,strain,medium,batch,glycerol_pct,...,alias
   bacterial_pellet.csv   # id,kind,entity_id,culture_volume_ml,od600,...,alias
-  plasmid_prep.csv       # id,kind,entity_id,prep_method,... ,box,slot,quantity,unit,alias
-  protein_prep.csv
+  plasmid_solution.csv   # id,kind,entity_id,prep_method,... ,box,slot,quantity,unit,alias
+  protein_solution.csv
   boxes.csv              # name,kind,parent,slot,... (one row per box)
 ```
 
@@ -315,7 +315,7 @@ tm stock add bacterial_glycerol --id 0826FP02 \
   --entity 5fe23f35-21fe-4274-bae8-168a3225ac3c \
   --set strain=Top10 --set batch=01 --set glycerol_pct=15 \
   --box WFL-08-01 --slot A2
-tm stock add plasmid_prep --id 0826FP21 --entity 5fe23f35-21fe-4274-bae8-168a3225ac3c \
+tm stock add plasmid_solution --id 0826FP21 --entity 5fe23f35-21fe-4274-bae8-168a3225ac3c \
   --set prep_method=miniprep --box WFL-08-02 --slot A1
 ```
 
@@ -330,7 +330,7 @@ Run all of these; keep the output with the migration record.
 tm --format csv entity list protein_construct | wc -l  # header + 27
 tm --format csv entity list plasmid | wc -l            # header + 15
 tm --format csv stock list bacterial_glycerol | wc -l  # header + 27
-tm --format csv stock list plasmid_prep | wc -l        # header + 15
+tm --format csv stock list plasmid_solution | wc -l    # header + 15
 ```
 
 2. **Every old UID resolves** to the same entity/stock:
@@ -370,7 +370,7 @@ date it came from, and keep the exported old CSVs next to the migration record.
 - [ ] New ledger: `--preset molbio`, stock prefix = old project prefix, author set.
 - [ ] Boxes created with old names and matching geometry.
 - [ ] Entity counts: protein_construct 27, plasmid 15 (zsqlab08).
-- [ ] Stock counts: bacterial_glycerol 27, plasmid_prep 15, protein_prep 0.
+- [ ] Stock counts: bacterial_glycerol 27, plasmid_solution 15, protein_solution 0.
 - [ ] Every old UID resolves (`find`) with the expected kind and box location.
 - [ ] `tm check` exit 0, no FAIL (info acknowledged).
 - [ ] `tm box show` matches the old grid for every box, including empty slots.
