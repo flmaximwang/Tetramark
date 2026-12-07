@@ -967,17 +967,27 @@ search that finds nothing exits 1: `no match for '<QUERY>'`, or — when only fi
 
 **`tm find` columns.** `tm find` takes the same `--columns`/`--hide-columns` options as the lists
 (§6.2). Its default table is `rank object kind id summary location match`; the other fields every
-hit carries — `name`, `aliases`, `score` and `rewrite` — are columns too, so `--columns
-score,rewrite` shows what each hit's JSON already holds (`rewrite` is empty on a hit no rule
-produced). Beyond them the valid set is `notes`, the core columns of all four object types
-(`created_at`, `entity_id`, `parent_stock_id`, `source_aliquot_id`, `stock_id`, `seq`, `box_id`,
-`slot`, `parent_box_id`, `parent_slot`), the aliquot-only `quantity`, `unit`, `label`, `status`,
-`stock_notes`, `stock_kind`, `path` and `in_stock`, the generated stock-view columns (`entity_kind`,
-`entity_name`, `aliquots_total`, `quantity_in_stock`, …) and the kind fields of every entity, stock
-and box kind. The extra values are fetched **on demand**: a plain `tm find` loads none of them, and
-only a `--columns` that names one adds its read to the same batched `query_many` as the hits. A
-column a hit's kind or object type does not have renders empty in `table`/`csv` and `null` in
-projected JSON, exactly like a multi-kind list.
+hit carries — `name`, `aliases`, `score`, `rewrite` and `event` (the matched `aliquot_event.message`
+text, joined with `"; "` when multiple events on the same aliquot match) — are columns too, so
+`--columns score,rewrite` shows what each hit's JSON already holds (`rewrite` and `event` are empty
+when not applicable). Beyond them the valid set is `notes`, the core columns of all four object
+types (`created_at`, `entity_id`, `parent_stock_id`, `source_aliquot_id`, `stock_id`, `seq`,
+`box_id`, `slot`, `parent_box_id`, `parent_slot`), the aliquot-only `quantity`, `unit`, `label`,
+`status`, `stock_notes`, `stock_kind`, `path` and `in_stock`, the generated stock-view columns
+(`entity_kind`, `entity_name`, `aliquots_total`, `quantity_in_stock`, …) and the kind fields of
+every entity, stock and box kind. The extra values are fetched **on demand**: a plain `tm find`
+loads none of them, and only a `--columns` that names one adds its read to the same batched
+`query_many` as the hits. A column a hit's kind or object type does not have renders empty in
+`table`/`csv` and `null` in projected JSON, exactly like a multi-kind list.
+
+In **table** output, `tm find` automatically appends every column whose value matched the query
+(for example `event` for matched `aliquot_event.message` values, `aliases`, `name`, `notes`, or
+matched kind `string`/`text` fields) in first-seen order, unless the column is already visible or
+excluded via `--hide-columns`. These values come from the search batch itself at zero extra SQL
+cost. Every matched span in those columns (and in `id` when `id` matched) is highlighted in bold
+red when stdout supports color (a TTY without `NO_COLOR`, or when `FORCE_COLOR` is set); piped /
+non-TTY table output, `--format csv` and `--json` stay plain text, and CSV / projected JSON keep
+their explicit `(default - hide) + extra` column contract.
 
 `--available-only` (no short flag; Python `available_only=False`) narrows the hits to what an
 experiment can use now. Without it every match is shown. With it, `tm find` keeps the `in_stock`

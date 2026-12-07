@@ -16,6 +16,9 @@ import csv
 import datetime as dt
 import io
 import json
+import os
+import re
+import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -25,6 +28,7 @@ import typer
 from rich.cells import cell_len, chop_cells
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from tetramark.cli.options import GlobalOptions, echo_dry_run_sql, target_branch
 from tetramark.core.ids import UuidIds
@@ -38,6 +42,7 @@ __all__ = [
     "emit_payload",
     "emit_read",
     "emit_write",
+    "highlight_pattern",
     "is_uuid4",
     "json_default",
     "notes_cell",
@@ -233,6 +238,93 @@ def _table_cell(name: str, value: Any) -> str:
     if name in NOTES_COLUMNS:
         return notes_cell(value)
     return _cell(value)
+
+
+def highlight_pattern(term: str, *, regex: bool = False) -> re.Pattern[str] | None:
+    """Compile a case-insensitive pattern for highlighting matched spans."""
+    if not term:
+        return None
+    source = term if regex else re.escape(term)
+    try:
+        return re.compile(source, re.IGNORECASE)
+    except re.error:
+        return None
+
+
+def _should_use_color() -> bool:
+    """Whether table highlights should emit ANSI escape codes."""
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR") or os.environ.get("CLICOLOR_FORCE") == "1":
+        return True
+    return bool(sys.stdout.isatty())
+
+
+def _matched_notes_cell(value: Any, pattern: re.Pattern[str]) -> str:
+    """Like :func:`notes_cell`, but keeps a matching line/span visible."""
+    if value is None:
+        return ""
+    preview = notes_cell(value)
+    if pattern.search(preview) is not None:
+        return preview
+    lines = [line.strip() for line in str(value).splitlines()]
+    non_empty = [line for line in lines if line]
+    if not non_empty:
+        return ""
+    for line in non_empty:
+        match = pattern.search(line)
+        if match is None:
+            continue
+        snippet = line
+        if cell_len(snippet) > NOTES_CELL_LENGTH:
+            start, end = match.span()
+            matched_text = snippet[start:end]
+            budget = max(0, NOTES_CELL_LENGTH - cell_len(matched_text))
+            prefix_budget = budget // 2
+            left = snippet[:start]
+            if cell_len(left) > prefix_budget:
+                # Keep the tail of ``left`` that fits within ``prefix_budget``.
+                trimmed_left = ""
+                for ch in reversed(left):
+                    if cell_len(ch + trimmed_left) > prefix_budget:
+                        break
+                    trimmed_left = ch + trimmed_left
+                left = "…" + trimmed_left
+            right_budget = max(0, NOTES_CELL_LENGTH - cell_len(left) - cell_len(matched_text))
+            right = snippet[end:]
+            if cell_len(right) > right_budget:
+                right = chop_cells(right, right_budget)[0] + "…"
+            snippet = left + matched_text + right
+        extra_lines = len(non_empty) - 1
+        if extra_lines:
+            return f"{snippet} (+{extra_lines} lines)"
+        return snippet
+    return preview
+
+
+def _styled_table_cell(
+    name: str,
+    value: Any,
+    pattern: re.Pattern[str] | None,
+) -> str | Text:
+    """Format one table cell, highlighting every ``pattern`` match in bold red."""
+    if pattern is None:
+        return _table_cell(name, value)
+    plain = (
+        _matched_notes_cell(value, pattern)
+        if name in NOTES_COLUMNS
+        else _table_cell(name, value)
+    )
+    if not plain:
+        return plain
+    text = Text(plain)
+    matched = False
+    for match in pattern.finditer(plain):
+        start, end = match.span()
+        if end > start:
+            text.stylize("bold red", start, end)
+            matched = True
+    return text if matched else plain
 
 
 def _dump(payload: Any) -> None:
@@ -555,6 +647,7 @@ def emit_read(
     short_uuid_columns: Sequence[str] = (),
     headers: Mapping[str, str] | None = None,
     project_json: bool = False,
+    highlights: Sequence[Mapping[str, re.Pattern[str]]] | None = None,
 ) -> None:
     """Print one record or a list of records in the requested format.
 
@@ -570,6 +663,10 @@ def emit_read(
     ``project_json`` projects each list record to ``columns`` when ``fmt ==
     "json"`` (used when ``--columns`` or ``--hide-columns`` is passed).  When
     ``False`` (the default), JSON keeps the complete record.
+
+    ``highlights`` is an optional per-row mapping ``{column: pattern}`` used
+    only in table mode to highlight matched spans in bold red when stdout
+    supports color.
     """
     if fmt == "json":
         if project_json and columns is not None and not isinstance(data, dict):
@@ -592,7 +689,17 @@ def emit_read(
         typer.echo(_csv(rows, columns=columns))
         return
     _shorten_uuid_columns(rows, short_uuid_columns)
-    typer.echo(_table(rows, columns=columns, empty=empty, headers=headers))
+    use_color = bool(highlights and any(highlights)) and _should_use_color()
+    typer.echo(
+        _table(
+            rows,
+            columns=columns,
+            empty=empty,
+            headers=headers,
+            highlights=highlights,
+        ),
+        color=True if use_color else None,
+    )
 
 
 def emit_write(
@@ -646,23 +753,42 @@ def _table(
     columns: list[str] | None,
     empty: str,
     headers: Mapping[str, str] | None = None,
+    highlights: Sequence[Mapping[str, re.Pattern[str]]] | None = None,
 ) -> str:
     if not rows:
         return empty
     names = list(columns) if columns is not None else list(rows[0])
+    has_highlights = bool(highlights and any(highlights))
+    use_color = has_highlights and _should_use_color()
     table = Table(box=None, show_header=True, header_style="bold", pad_edge=False)
     for name in names:
         table.add_column((headers or {}).get(name, str(name)))
-    for row in rows:
-        table.add_row(*(_table_cell(name, row.get(name)) for name in names))
+    for row_index, row in enumerate(rows):
+        row_hl = (
+            highlights[row_index]
+            if highlights and row_index < len(highlights)
+            else None
+        )
+        table.add_row(
+            *(
+                _styled_table_cell(
+                    name,
+                    row.get(name),
+                    row_hl.get(name) if row_hl else None,
+                )
+                for name in names
+            )
+        )
     buffer = io.StringIO()
     console = Console(
         file=buffer,
         width=200,
-        color_system=None,
-        force_terminal=False,
+        color_system="standard" if use_color else None,
+        force_terminal=use_color,
+        no_color=not use_color,
         highlight=False,
         legacy_windows=False,
+        _environ={},
     )
     console.print(table)
     return buffer.getvalue().rstrip("\n")

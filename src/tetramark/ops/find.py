@@ -61,6 +61,7 @@ not-found errors point at ``tm find`` instead.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -169,6 +170,7 @@ FIND_BASE_COLUMNS: frozenset[str] = frozenset(
         "match",
         "score",
         "rewrite",
+        "event",
     }
 )
 
@@ -608,27 +610,29 @@ def _add_search_statements(
         msg_sql = (
             f"SELECT a.{_quote('id')} AS {_quote('id')}, "
             f"s.{_quote('kind')} AS {_quote('kind')}, "
-            f"e.{_quote('message')} AS {_quote('message')} "
+            f"e.{_quote('message')} AS {_quote('event')} "
             f"FROM {_quote('aliquot_event')} e "
             f"JOIN {_quote('aliquot')} a ON a.{_quote('id')} = e.{_quote('aliquot_id')} "
             f"JOIN {_quote('stock')} s ON s.{_quote('id')} = a.{_quote('stock_id')} "
-            f"WHERE e.{_quote('message')} REGEXP %s"
+            f"WHERE e.{_quote('message')} REGEXP %s "
+            f"ORDER BY e.{_quote('id')}"
         )
         msg_params: tuple[Any, ...] = (pattern,)
     else:
         msg_sql = (
             f"SELECT a.{_quote('id')} AS {_quote('id')}, "
             f"s.{_quote('kind')} AS {_quote('kind')}, "
-            f"e.{_quote('message')} AS {_quote('message')} "
+            f"e.{_quote('message')} AS {_quote('event')} "
             f"FROM {_quote('aliquot_event')} e "
             f"JOIN {_quote('aliquot')} a ON a.{_quote('id')} = e.{_quote('aliquot_id')} "
             f"JOIN {_quote('stock')} s ON s.{_quote('id')} = a.{_quote('stock_id')} "
             f"WHERE e.{_quote('message')} IS NOT NULL "
-            f"AND LOCATE(LOWER(%s), LOWER(e.{_quote('message')})) > 0"
+            f"AND LOCATE(LOWER(%s), LOWER(e.{_quote('message')})) > 0 "
+            f"ORDER BY e.{_quote('id')}"
         )
         msg_params = (needle,)
     msg_index = batch.add(f"{prefix}scan:aliquot_event", msg_sql, msg_params)
-    scans.append(("aliquot", [], ["message"], msg_index))
+    scans.append(("aliquot", [], ["event"], msg_index))
     return scans
 
 
@@ -1251,6 +1255,12 @@ def _collect_hits(
 ) -> list[dict[str, Any]]:
     """Build the enriched, sorted hits of one search from its batch result."""
     needle = text.lower()
+    regex_compiled: re.Pattern[str] | None = None
+    if regex:
+        try:
+            regex_compiled = re.compile(text, re.IGNORECASE)
+        except re.error:
+            regex_compiled = None
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
 
     def offer(
@@ -1261,29 +1271,52 @@ def _collect_hits(
         score: int,
         match: str,
         name: str | None = None,
+        matched: Mapping[str, Any] | None = None,
     ) -> None:
         key = (object_type, object_id)
         current = candidates.get(key)
-        if current is not None and current["score"] >= score:
-            return
-        candidates[key] = {
-            "object": object_type,
-            "kind": kind,
-            "id": object_id,
-            "name": name,
-            "score": score,
-            "match": match,
-        }
+        if current is None:
+            current = {
+                "object": object_type,
+                "kind": kind,
+                "id": object_id,
+                "name": name,
+                "score": score,
+                "match": match,
+                "matched_fields": {},
+                "_events": [],
+            }
+            candidates[key] = current
+        else:
+            if score > current["score"]:
+                current["score"] = score
+                current["match"] = match
+            if current["kind"] is None and kind is not None:
+                current["kind"] = kind
+            if current["name"] is None and name is not None:
+                current["name"] = name
+        if matched:
+            fields = current["matched_fields"]
+            for col, val in matched.items():
+                if col == "event":
+                    msg = str(val)
+                    if msg and msg not in current["_events"]:
+                        current["_events"].append(msg)
+                    fields["event"] = "; ".join(current["_events"])
+                elif col not in fields:
+                    fields[col] = val
 
     # 1. Ids (exact, or a regex match with -E).
     for object_type in ("entity", "stock", "aliquot", "box"):
         for row in fetched[positions[f"{prefix}id:{object_type}"]]:
+            object_id = str(row["id"])
             offer(
                 object_type,
-                str(row["id"]),
+                object_id,
                 kind=str(row["kind"]),
                 score=RANKS["id"],
                 match="id",
+                matched={"id": object_id},
             )
 
     # 2. Aliases: rank exact/prefix/contains literally; with -E every alias
@@ -1311,9 +1344,14 @@ def _collect_hits(
             name=found[1],
             score=score,
             match=match,
+            matched={
+                "aliases": maps.aliases.get(
+                    (object_type, object_id), [str(row["alias"])]
+                )
+            },
         )
 
-    # 3. Name and kind string/text fields, one view per kind.
+    # 3. Name and kind string/text fields, one view per kind, plus aliquot events.
     for object_type, name_columns, text_columns, index in scans:
         for row in fetched[index]:
             if regex:
@@ -1330,6 +1368,13 @@ def _collect_hits(
                 if score is None:
                     continue
             name = _first_text(row, name_columns)
+            matched = _matched_columns(
+                row,
+                [*name_columns, *text_columns],
+                needle=needle,
+                regex=regex,
+                regex_compiled=regex_compiled,
+            )
             offer(
                 object_type,
                 str(row["id"]),
@@ -1337,6 +1382,7 @@ def _collect_hits(
                 name=name,
                 score=score,
                 match=match,
+                matched=matched,
             )
 
     if allowed is not None:
@@ -1502,28 +1548,32 @@ def _enrich(
                 sorted(set(maps.entity_locations.get(object_id, [])))
             )
 
-        results.append(
-            {
-                "object": object_type,
-                "kind": kind_name,
-                "id": object_id,
-                "name": name,
-                "summary": _summary(
-                    object_type,
-                    kind_name,
-                    object_id,
-                    name,
-                    entity_id=entity_id,
-                    entity_names=maps.entity_names,
-                    stock_id=stock_id,
-                    status=status,
-                ),
-                "location": location,
-                "aliases": maps.aliases.get(key, []),
-                "match": candidate["match"],
-                "score": candidate["score"],
-            }
-        )
+        row_data: dict[str, Any] = {
+            "object": object_type,
+            "kind": kind_name,
+            "id": object_id,
+            "name": name,
+            "summary": _summary(
+                object_type,
+                kind_name,
+                object_id,
+                name,
+                entity_id=entity_id,
+                entity_names=maps.entity_names,
+                stock_id=stock_id,
+                status=status,
+            ),
+            "location": location,
+            "aliases": maps.aliases.get(key, []),
+            "match": candidate["match"],
+            "score": candidate["score"],
+        }
+        matched_fields = candidate.get("matched_fields")
+        if matched_fields:
+            row_data["matched_fields"] = dict(matched_fields)
+            if "event" in matched_fields:
+                row_data["event"] = matched_fields["event"]
+        results.append(row_data)
 
     results.sort(key=_result_key)
     return results
@@ -1570,6 +1620,33 @@ def _first_text(row: dict[str, Any], columns: list[str]) -> str | None:
         if value is not None and str(value).strip():
             return str(value)
     return None
+
+
+def _matched_columns(
+    row: dict[str, Any],
+    columns: Sequence[str],
+    *,
+    needle: str,
+    regex: bool,
+    regex_compiled: re.Pattern[str] | None,
+) -> dict[str, Any]:
+    """Return every column in ``columns`` whose value in ``row`` matched."""
+    matched: dict[str, Any] = {}
+    for column in columns:
+        value = row.get(column)
+        if value is None:
+            continue
+        text = str(value)
+        if regex:
+            if regex_compiled is not None:
+                if regex_compiled.search(text) is None:
+                    continue
+            elif len(columns) != 1:
+                continue
+        elif needle not in text.lower():
+            continue
+        matched[column] = value
+    return matched
 
 
 def _score_row(

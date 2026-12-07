@@ -431,7 +431,9 @@ def test_columns_and_hide_columns_combine(find_data: dict[str, Any]) -> None:
         "location,match",
     )
     assert table.exit_code == 0, table.output
-    assert table.output.splitlines()[0].split() == expected
+    # Table mode auto-appends every matched column not already visible or hidden
+    # ("ZEB" matched on aliases).
+    assert table.output.splitlines()[0].split() == expected + ["aliases"]
     # A dropped column is not in the header (values may still mention it).
     assert "location" not in table.output.splitlines()[0]
     assert "match" not in table.output.splitlines()[0]

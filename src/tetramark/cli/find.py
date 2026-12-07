@@ -3,12 +3,17 @@ messages, and filter the hits with ``--where`` / ``--where-any`` (spec §6)."""
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 import typer
 
 from tetramark.cli.options import resolve_ledger
 from tetramark.cli.output import (
     emit_read,
+    highlight_pattern,
     output_format,
+    parse_column_names,
     resolve_columns,
     short_uuid_columns_for,
 )
@@ -133,10 +138,83 @@ def find_command(
                 f"{applied['query']!r} (rule {applied['rule']!r})",
                 err=True,
             )
+    fmt = output_format(ctx, as_json)
+    if fmt == "table":
+        hidden_set = set(
+            parse_column_names(hide_columns, option="--hide-columns")
+        )
+        display_rows, display_columns, highlights = _prepare_table_output(
+            results,
+            visible=visible,
+            hidden=hidden_set,
+            query=text,
+            regex=regex,
+        )
+        emit_read(
+            display_rows,
+            fmt=fmt,
+            columns=display_columns,
+            short_uuid_columns=short_uuid_columns_for(display_columns),
+            project_json=customized,
+            highlights=highlights,
+        )
+        return
     emit_read(
         results,
-        fmt=output_format(ctx, as_json),
+        fmt=fmt,
         columns=visible,
         short_uuid_columns=short_uuid_columns_for(visible),
         project_json=customized,
     )
+
+
+def _prepare_table_output(
+    results: list[dict[str, Any]],
+    *,
+    visible: list[str],
+    hidden: set[str],
+    query: str,
+    regex: bool,
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, re.Pattern[str]]]]:
+    """Auto-append matched columns and build per-row red highlight patterns."""
+    display_columns = list(visible)
+    visible_set = set(display_columns)
+    for row in results:
+        matched = row.get("matched_fields")
+        if not isinstance(matched, dict):
+            continue
+        for col in matched:
+            if col not in visible_set and col not in hidden:
+                visible_set.add(col)
+                display_columns.append(col)
+
+    pattern_cache: dict[tuple[str, bool], re.Pattern[str] | None] = {}
+
+    def _pattern(term: str, is_regex: bool) -> re.Pattern[str] | None:
+        key = (term, is_regex)
+        if key not in pattern_cache:
+            pattern_cache[key] = highlight_pattern(term, regex=is_regex)
+        return pattern_cache[key]
+
+    display_rows: list[dict[str, Any]] = []
+    highlights: list[dict[str, re.Pattern[str]]] = []
+    for row in results:
+        display_row = dict(row)
+        row_highlights: dict[str, re.Pattern[str]] = {}
+        matched = row.get("matched_fields")
+        if isinstance(matched, dict):
+            for col, val in matched.items():
+                if col not in display_row:
+                    display_row[col] = val
+            applied = row.get("rewrite")
+            if isinstance(applied, dict) and applied.get("query"):
+                pat = _pattern(str(applied["query"]), False)
+            else:
+                pat = _pattern(query, regex)
+            if pat is not None:
+                for col in matched:
+                    if col in visible_set:
+                        row_highlights[col] = pat
+        display_rows.append(display_row)
+        highlights.append(row_highlights)
+    return display_rows, display_columns, highlights
