@@ -250,6 +250,32 @@ def _core_notes_step(description: str) -> Step:
     )
 
 
+def _explicit_id_step(object_type: str) -> Step:
+    """Optional explicit ID step appended to every ``add-form`` plan."""
+    if object_type == "aliquot":
+        return Step(
+            key="id",
+            label="id",
+            type="aliquot_ids",
+            multi=True,
+            description=(
+                "Explicit aliquot id(s) as <stock_id>.<seq> (optional; one "
+                "per line or comma-separated; leave blank to auto-generate)."
+            ),
+            help="Leave blank to auto-generate; give one id per aliquot.",
+        )
+    return Step(
+        key="id",
+        label="id",
+        type="id",
+        description=(
+            f"Explicit {object_type} id (optional; leave blank to "
+            "auto-generate)."
+        ),
+        help="Leave blank to auto-generate; checked for format and uniqueness.",
+    )
+
+
 def _entity_steps(kind: Kind) -> list[Step]:
     steps: list[Step] = []
     if "name" not in kind.fields:
@@ -276,6 +302,7 @@ def _entity_steps(kind: Kind) -> list[Step]:
     )
     if "notes" not in kind.fields:
         steps.append(_core_notes_step("Free-text notes about the entity."))
+    steps.append(_explicit_id_step("entity"))
     return steps
 
 
@@ -320,6 +347,7 @@ def _stock_steps(kind: Kind) -> list[Step]:
     )
     if "notes" not in kind.fields:
         steps.append(_core_notes_step("Free-text notes about the stock."))
+    steps.append(_explicit_id_step("stock"))
     return steps
 
 
@@ -392,6 +420,7 @@ def _aliquot_steps(schema: EffectiveSchema, kind_name: str) -> list[Step]:
             ),
             help="Enter keeps the add-command default for this placement.",
         ),
+        _explicit_id_step("aliquot"),
     ]
 
 
@@ -429,6 +458,7 @@ def _box_steps(kind: Kind) -> list[Step]:
     )
     if "notes" not in kind.fields:
         steps.append(_core_notes_step("Free-text notes about the box."))
+    steps.append(_explicit_id_step("box"))
     return steps
 
 

@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from tetramark.core.objects import _resolve_box, _resolve_ref
+from tetramark.core.objects import (
+    _resolve_box,
+    _resolve_ref,
+    validate_explicit_id,
+)
 from tetramark.form.source import Choice
 from tetramark.form.state import FormError
 from tetramark.errors import LedgerError
@@ -277,3 +281,20 @@ class LedgerResolver:
             )
             self._free[name] = [str(row["slot"]) for row in rows]
         return list(self._free[name])
+
+    def validate_id(
+        self, object_type: str, value: str, *, stock_id: str | None = None
+    ) -> str:
+        try:
+            checked = validate_explicit_id(
+                self.ledger, object_type, value, stock_id=stock_id
+            )
+        except LedgerError as exc:
+            raise FormError(str(exc)) from None
+        existing = self.driver.query(
+            f"SELECT {_quote('id')} FROM {_quote(object_type)} WHERE {_quote('id')} = %s",
+            (checked,),
+        )
+        if existing:
+            raise FormError(f"{object_type} id {checked!r} already exists")
+        return checked

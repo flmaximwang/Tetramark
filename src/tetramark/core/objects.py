@@ -60,7 +60,13 @@ from tetramark.core.filters import (
     regex_usage_error,
     validate_patterns,
 )
-from tetramark.core.ids import IdError, aliquot_id, next_aliquot_id, parse_aliquot_id
+from tetramark.core.ids import (
+    IdError,
+    UuidIds,
+    aliquot_id,
+    next_aliquot_id,
+    parse_aliquot_id,
+)
 from tetramark.errors import (
     LedgerError,
     UnreachableError,
@@ -130,6 +136,7 @@ __all__ = [
     "show_stock",
     "use_aliquot",
     "validate_creation_placement",
+    "validate_explicit_id",
 ]
 
 #: Core object types aliases can point at.
@@ -220,6 +227,66 @@ _INT_RE = re.compile(r"[+-]?\d+")
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
+
+
+_BOX_ID_STRATEGY = UuidIds()
+
+
+def validate_explicit_id(
+    ledger: Ledger,
+    object_type: str,
+    value: str,
+    *,
+    stock_id: str | None = None,
+) -> str:
+    """Validate an explicitly supplied ID against the object's format rules.
+
+    * ``entity`` / ``stock`` — checked against ``ledger.id_strategy(object_type)``.
+    * ``box`` — checked against :class:`~tetramark.core.ids.UuidIds` (strict UUID).
+    * ``aliquot`` — parsed as ``<stock_id>.<seq>`` (positive integer ``seq``) and,
+      when ``stock_id`` is given, must belong to that stock.
+    """
+    if object_type in ("entity", "stock"):
+        return ledger.id_strategy(object_type).require_valid(value)
+    if object_type == "box":
+        return _BOX_ID_STRATEGY.require_valid(value)
+    if object_type == "aliquot":
+        parsed_stock, seq = parse_aliquot_id(value)
+        if stock_id is not None and parsed_stock != stock_id:
+            raise IdError(
+                f"aliquot id {value!r} belongs to stock {parsed_stock!r}, "
+                f"not {stock_id!r}"
+            )
+        return aliquot_id(parsed_stock, seq)
+    raise UsageError(f"unsupported object type for explicit id: {object_type!r}")
+
+
+def _ensure_unique_id(session: Any, object_type: str, object_id: str) -> None:
+    """Raise :class:`LedgerError` when ``object_id`` already exists in ``object_type``."""
+    existing = session.query(
+        f"SELECT {_quote('id')} FROM {_quote(object_type)} WHERE {_quote('id')} = %s",
+        (object_id,),
+    )
+    if existing:
+        raise LedgerError(f"{object_type} id {object_id!r} already exists")
+
+
+def _normalise_explicit_aliquot_ids(
+    id: str | Sequence[str] | None, ids: Sequence[str] | None
+) -> list[str]:
+    """Collect explicit aliquot IDs from ``id`` and/or ``ids`` without deduplicating."""
+    result: list[str] = []
+    if id is not None:
+        if isinstance(id, str):
+            result.append(id)
+        else:
+            result.extend(str(item) for item in id)
+    if ids is not None:
+        if isinstance(ids, str):
+            result.append(ids)
+        else:
+            result.extend(str(item) for item in ids)
+    return result
 
 
 def _quote(name: str) -> str:
@@ -1793,12 +1860,15 @@ def add_entity(
 ) -> dict[str, Any]:
     """Create an entity of ``kind_name`` and its kind-table row."""
     kind = _kind_for(ledger, "entity", kind_name)
-    entity_id = id or ledger.next_id("entity")
     if id is not None:
-        ledger.id_strategy("entity").require_valid(id)
+        entity_id = validate_explicit_id(ledger, "entity", id)
+    else:
+        entity_id = ledger.next_id("entity")
     alias_list = _normalise_aliases(alias, aliases)
 
     with ledger.write(f"{kind_name} {entity_id}", verb="add", object="entity") as session:
+        if id is not None:
+            _ensure_unique_id(session, "entity", entity_id)
         raw = _parse_pairs(values)
         if name is not None:
             if "name" in raw and raw["name"] != name:
@@ -2158,13 +2228,16 @@ def add_stock(
         raise UsageError("--slot requires --box")
     slot_list = _place_slots(slots, count=count)
 
-    stock_id = id or ledger.next_id("stock")
     if id is not None:
-        ledger.id_strategy("stock").require_valid(id)
+        stock_id = validate_explicit_id(ledger, "stock", id)
+    else:
+        stock_id = ledger.next_id("stock")
 
     with ledger.write(
         f"{kind_name} {stock_id} x{count}", verb="add", object="stock"
     ) as session:
+        if id is not None:
+            _ensure_unique_id(session, "stock", stock_id)
         entity_row = _resolve_core_with_hint(session, "entity", entity)
         if kind.entity_kinds is not None and entity_row["kind"] not in kind.entity_kinds:
             allowed = ", ".join(kind.entity_kinds)
@@ -2667,46 +2740,78 @@ def add_aliquots(
     ledger: Ledger,
     stock_ref: str,
     *,
-    count: int = 1,
+    count: int | None = None,
     box: str | None = None,
     slots: Sequence[str | None] = (),
     quantity: Any = None,
     unit: Any = None,
     status: str | None = None,
+    id: str | Sequence[str] | None = None,
+    ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Add ``count`` aliquots to an existing stock.
 
     ``status`` chooses the status at creation (any status of the stock kind's
-    set, spec 4).
+    set, spec 4).  ``id`` / ``ids`` give explicit ``<stock_id>.<seq>`` IDs
+    (one per aliquot; when ``count`` is omitted, it defaults to ``len(ids)``
+    or ``1``).
     """
     amount, unit_text = _parse_quantity_unit(quantity, unit)
-    count = _parse_count(count, option="--count")
-    if count < 1:
-        raise UsageError("--count must be at least 1")
+    explicit_ids = _normalise_explicit_aliquot_ids(id, ids)
+    if count is None:
+        resolved_count = len(explicit_ids) if explicit_ids else 1
+    else:
+        resolved_count = _parse_count(count, option="--count")
+        if resolved_count < 1:
+            raise UsageError("--count must be at least 1")
+        if explicit_ids and len(explicit_ids) != resolved_count:
+            raise UsageError(
+                f"--id was given {len(explicit_ids)} time(s) for "
+                f"{resolved_count} aliquot(s); give one --id per aliquot"
+            )
     if box is None and list(slots):
         raise UsageError("--slot requires --box")
-    slot_list = _place_slots(slots, count=count)
+    slot_list = _place_slots(slots, count=resolved_count)
 
     existing = _resolve_core(ledger.driver, "stock", stock_ref)
     stock_id = str(existing["id"])
     kind_name = str(existing["kind"])
-    kind = ledger.schema.kind(kind_name)
-    used_ids = [
-        str(row["id"])
-        for row in ledger.driver.query(
-            "SELECT `id` FROM `aliquot` WHERE `stock_id` = %s", (stock_id,)
-        )
-    ]
-    first_seq = parse_aliquot_id(next_aliquot_id(stock_id, used_ids))[1]
+
+    seqs: list[int]
+    checked_ids: list[str] = []
+    if explicit_ids:
+        seen_ids: set[str] = set()
+        seqs = []
+        for raw_id in explicit_ids:
+            checked = validate_explicit_id(
+                ledger, "aliquot", raw_id, stock_id=stock_id
+            )
+            if checked in seen_ids:
+                raise IdError(f"duplicate aliquot id {checked!r}")
+            seen_ids.add(checked)
+            checked_ids.append(checked)
+            _, seq = parse_aliquot_id(checked)
+            seqs.append(seq)
+    else:
+        used_ids = [
+            str(row["id"])
+            for row in ledger.driver.query(
+                "SELECT `id` FROM `aliquot` WHERE `stock_id` = %s", (stock_id,)
+            )
+        ]
+        first_seq = parse_aliquot_id(next_aliquot_id(stock_id, used_ids))[1]
+        seqs = [first_seq + offset for offset in range(resolved_count)]
 
     with ledger.write(
-        f"{stock_id} x{count}", verb="add", object="aliquot"
+        f"{stock_id} x{resolved_count}", verb="add", object="aliquot"
     ) as session:
         _resolve_core(session, "stock", stock_id)
+        for checked in checked_ids:
+            _ensure_unique_id(session, "aliquot", checked)
         box_row = _resolve_box(session, box) if box is not None else None
         if box_row is not None:
             geometry = _box_geometry(ledger.schema.kind(str(box_row["kind"])))
-            if geometry.is_slotted and count > len([slot for slot in slot_list if slot]):
+            if geometry.is_slotted and resolved_count > len([slot for slot in slot_list if slot]):
                 raise LedgerError(
                     f"box {box_row['name']!r} has slots: give one --slot per aliquot"
                 )
@@ -2718,13 +2823,13 @@ def add_aliquots(
             )
         )
         created: list[str] = []
-        for offset in range(count):
+        for offset, seq in enumerate(seqs):
             alq_id = _insert_aliquot(
                 session,
                 ledger,
                 stock_id=stock_id,
                 stock_kind=kind_name,
-                seq=first_seq + offset,
+                seq=seq,
                 box_row=box_row,
                 slot=slot_list[offset],
                 quantity=amount,
@@ -5519,6 +5624,7 @@ def add_box(
     parent: str | None = None,
     slot: str | None = None,
     notes: str | None = None,
+    id: str | None = None,
 ) -> dict[str, Any]:
     """Create a box, its ``slot`` rows, its kind row and its view in one commit.
 
@@ -5533,10 +5639,15 @@ def add_box(
         raise UsageError("a box needs a non-empty name")
     if parent is None and slot is not None:
         raise UsageError("--slot requires --in PARENT")
-    box_id = str(uuid.uuid4())
+    if id is not None:
+        box_id = validate_explicit_id(ledger, "box", id)
+    else:
+        box_id = str(uuid.uuid4())
     geometry = _box_geometry(kind)
 
     with ledger.write(f"{kind_name} {box_id}", verb="add", object="box") as session:
+        if id is not None:
+            _ensure_unique_id(session, "box", box_id)
         raw = _parse_pairs(values)
         if "name" in raw:
             raise UsageError("give the box name as the NAME argument")
@@ -6491,12 +6602,14 @@ class AliquotOps:
         self,
         stock: str,
         *,
-        count: int = 1,
+        count: int | None = None,
         box: str | None = None,
         slots: Sequence[str | None] = (),
         quantity: Any = None,
         unit: Any = None,
         status: str | None = None,
+        id: str | Sequence[str] | None = None,
+        ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         return add_aliquots(
             self.ledger,
@@ -6507,6 +6620,8 @@ class AliquotOps:
             quantity=quantity,
             unit=unit,
             status=status,
+            id=id,
+            ids=ids,
         )
 
     def show(self, ref: str) -> dict[str, Any]:
@@ -6602,6 +6717,7 @@ class BoxOps:
         parent: str | None = None,
         slot: str | None = None,
         notes: str | None = None,
+        id: str | None = None,
     ) -> dict[str, Any]:
         return add_box(
             self.ledger,
@@ -6611,6 +6727,7 @@ class BoxOps:
             parent=parent,
             slot=slot,
             notes=notes,
+            id=id,
         )
 
     def edit(

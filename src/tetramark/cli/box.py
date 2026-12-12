@@ -75,13 +75,22 @@ def add_box_command(
     values: list[str] = typer.Option(
         [], "--set", help="Field value as field=value; repeat for more fields."
     ),
+    explicit_id: str | None = typer.Option(
+        None, "--id", help="Explicit box id (UUID; back-filling/migration)."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print the created box as JSON."),
 ) -> None:
     """Create a box and materialise its slots from the kind geometry."""
     ledger = resolve_ledger(ctx)
     try:
         result = ledger.boxes.add(
-            kind, name, values=values, parent=parent, slot=slot, notes=notes
+            kind,
+            name,
+            values=values,
+            parent=parent,
+            slot=slot,
+            notes=notes,
+            id=explicit_id,
         )
         emit_write(
             ledger,

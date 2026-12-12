@@ -206,12 +206,13 @@ def run_add_aliquots(
     ctx: typer.Context,
     stock: str,
     *,
-    count: int,
+    count: int | None,
     box: str | None,
     slots: list[str],
     quantity: str | None,
     unit: str | None,
     status: str | None,
+    ids: list[str] | None = None,
     as_json: bool,
 ) -> None:
     """The one write behind ``tm aliquot add`` and ``tm stock aliquot``.
@@ -230,6 +231,7 @@ def run_add_aliquots(
             quantity=quantity,
             unit=unit,
             status=status,
+            ids=ids or None,
         )
         emit_write(
             ledger,
@@ -246,7 +248,12 @@ def run_add_aliquots(
 def add_aliquots_command(
     ctx: typer.Context,
     stock: str = typer.Argument(..., help="Stock id or alias."),
-    count: int = typer.Option(1, "--count", "-n", help="How many aliquots to add."),
+    count: int | None = typer.Option(
+        None,
+        "--count",
+        "-n",
+        help="How many aliquots to add (default: 1, or the number of --id values).",
+    ),
     box: str | None = typer.Option(
         None, "--box", "-b", help="Box name (or id/alias) to place aliquots in."
     ),
@@ -266,6 +273,11 @@ def add_aliquots_command(
             "pending (or the set's first in-stock status)."
         ),
     ),
+    explicit_ids: list[str] = typer.Option(
+        [],
+        "--id",
+        help="Explicit aliquot id (<stock_id>.<seq>); repeat once per aliquot.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Print the created objects as JSON."),
 ) -> None:
     """Add aliquots to an existing stock."""
@@ -278,6 +290,7 @@ def add_aliquots_command(
         quantity=quantity,
         unit=unit,
         status=status,
+        ids=explicit_ids,
         as_json=as_json,
     )
 

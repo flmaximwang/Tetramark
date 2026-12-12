@@ -3375,3 +3375,175 @@ def test_cli_check_is_clean_after_a_sequence_of_edits(
     report = json.loads(read(ledger, "check", "--json").output)
     assert report["ok"] is True
     assert report["failed"] == 0
+
+
+def test_cli_add_explicit_id_validation_and_uniqueness_for_all_objects(
+    cli_env: None, ledger_factory
+) -> None:
+    """``tm entity|stock|aliquot|box add --id`` checks format and uniqueness."""
+    ledger = ledger_factory([BASE], name="cli-explicit-ids", id_prefix="77")
+
+    # 1. Entity add --id
+    entity_id = "cccccccc-1111-4111-8111-111111111111"
+    created_entity = json.loads(
+        write(
+            ledger, "entity", "add", "item", "--name", "E1", "--id", entity_id, "--json"
+        ).output
+    )
+    assert created_entity["id"] == entity_id
+
+    bad_entity = invoke(
+        ledger, "entity", "add", "item", "--name", "E2", "--id", "not-a-uuid"
+    )
+    assert bad_entity.exit_code != 0
+    assert "malformed uuid id" in str(bad_entity.exception)
+
+    dup_entity = invoke(
+        ledger, "entity", "add", "item", "--name", "E2", "--id", entity_id
+    )
+    assert dup_entity.exit_code != 0
+    assert "already exists" in str(dup_entity.exception)
+
+    # 2. Stock add --id
+    stock_id = "7726FP01"
+    stock_id_2 = "7726FP02"
+    created_stock = json.loads(
+        write(
+            ledger,
+            "stock",
+            "add",
+            "lot",
+            "--entity",
+            entity_id,
+            "--aliquots",
+            "0",
+            "--id",
+            stock_id,
+            "--json",
+        ).output
+    )
+    assert created_stock["id"] == stock_id
+    write(
+        ledger,
+        "stock",
+        "add",
+        "lot",
+        "--entity",
+        entity_id,
+        "--aliquots",
+        "0",
+        "--id",
+        stock_id_2,
+    )
+
+    bad_stock = invoke(
+        ledger, "stock", "add", "lot", "--entity", entity_id, "--id", "BAD-STOCK"
+    )
+    assert bad_stock.exit_code != 0
+    assert "malformed datecode id" in str(bad_stock.exception)
+
+    dup_stock = invoke(
+        ledger, "stock", "add", "lot", "--entity", entity_id, "--id", stock_id
+    )
+    assert dup_stock.exit_code != 0
+    assert "already exists" in str(dup_stock.exception)
+
+    # 3. Box add --id
+    box_id = "dddddddd-1111-4111-8111-111111111111"
+    created_box = json.loads(
+        write(ledger, "box", "add", "grid96", "BOX-ID", "--id", box_id, "--json").output
+    )
+    assert created_box["id"] == box_id
+
+    bad_box = invoke(ledger, "box", "add", "grid96", "BOX-BAD", "--id", "not-a-uuid")
+    assert bad_box.exit_code != 0
+    assert "malformed uuid id" in str(bad_box.exception)
+
+    dup_box = invoke(ledger, "box", "add", "grid96", "BOX-DUP", "--id", box_id)
+    assert dup_box.exit_code != 0
+    assert "already exists" in str(dup_box.exception)
+
+    # 4. Aliquot add --id (single, multi with inferred count, explicit count, errors)
+    one = json.loads(
+        write(
+            ledger, "aliquot", "add", stock_id, "--id", f"{stock_id}.3", "--json"
+        ).output
+    )
+    assert one["ids"] == [f"{stock_id}.3"]
+
+    multi_inferred = json.loads(
+        write(
+            ledger,
+            "aliquot",
+            "add",
+            stock_id,
+            "--id",
+            f"{stock_id}.5",
+            "--id",
+            f"{stock_id}.7",
+            "--json",
+        ).output
+    )
+    assert multi_inferred["ids"] == [f"{stock_id}.5", f"{stock_id}.7"]
+
+    via_stock_sugar = json.loads(
+        write(
+            ledger,
+            "stock",
+            "aliquot",
+            stock_id,
+            "10",
+            "ul",
+            "--id",
+            f"{stock_id}.9",
+            "--json",
+        ).output
+    )
+    assert via_stock_sugar["ids"] == [f"{stock_id}.9"]
+
+    mismatch_count = invoke(
+        ledger,
+        "aliquot",
+        "add",
+        stock_id,
+        "--count",
+        "2",
+        "--id",
+        f"{stock_id}.10",
+    )
+    assert mismatch_count.exit_code != 0
+    assert "give one --id per aliquot" in str(mismatch_count.exception)
+
+    bad_aliquot = invoke(ledger, "aliquot", "add", stock_id, "--id", "not-an-aliquot")
+    assert bad_aliquot.exit_code != 0
+    assert "malformed aliquot id" in str(bad_aliquot.exception)
+
+    wrong_stock = invoke(
+        ledger, "aliquot", "add", stock_id, "--id", f"{stock_id_2}.1"
+    )
+    assert wrong_stock.exit_code != 0
+    assert "belongs to stock" in str(wrong_stock.exception)
+
+    dup_batch = invoke(
+        ledger,
+        "aliquot",
+        "add",
+        stock_id,
+        "--id",
+        f"{stock_id}.11",
+        "--id",
+        f"{stock_id}.11",
+    )
+    assert dup_batch.exit_code != 0
+    assert "duplicate aliquot id" in str(dup_batch.exception)
+
+    dup_existing = invoke(
+        ledger, "aliquot", "add", stock_id, "--id", f"{stock_id}.3"
+    )
+    assert dup_existing.exit_code != 0
+    assert "already exists" in str(dup_existing.exception)
+
+    report = json.loads(read(ledger, "check", "--json").output)
+    assert report["ok"] is True
+    assert report["failed"] == 0
+

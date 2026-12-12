@@ -147,7 +147,12 @@ def aliquot_stock_command(
         help="Quantity of each new aliquot (decimal); it comes with UNIT.",
     ),
     unit: str = typer.Argument(..., help="Unit of AMOUNT."),
-    count: int = typer.Option(1, "--count", "-n", help="How many aliquots to add."),
+    count: int | None = typer.Option(
+        None,
+        "--count",
+        "-n",
+        help="How many aliquots to add (default: 1, or the number of --id values).",
+    ),
     box: str | None = typer.Option(
         None, "--box", "-b", help="Box name (or id/alias) to place aliquots in."
     ),
@@ -162,6 +167,11 @@ def aliquot_stock_command(
             "is not a transition). Default: stored when --box is given, else "
             "pending (or the set's first in-stock status)."
         ),
+    ),
+    explicit_ids: list[str] = typer.Option(
+        [],
+        "--id",
+        help="Explicit aliquot id (<stock_id>.<seq>); repeat once per aliquot.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the created objects as JSON."),
 ) -> None:
@@ -182,6 +192,7 @@ def aliquot_stock_command(
         quantity=amount,
         unit=unit,
         status=status,
+        ids=explicit_ids,
         as_json=as_json,
     )
 

@@ -85,7 +85,7 @@ tm skill path [NAME] [--json]             # where the skill copy lives (6.5)
 tm skill version [NAME] [--file PATH] [--json]   # skill stamp vs tm --version (6.5)
 
 # Inventory: entity, stock, aliquot, box, parent, child
-tm entity add KIND --set field=value ... [--name N] [--alias A]
+tm entity add KIND --set field=value ... [--name N] [--alias A] [--id ID]
 tm entity show ID|ALIAS ; tm entity list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
                  [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] ; tm entity edit ID --set f=v
 tm entity note ID|ALIAS [TEXT] [--append] [--clear]   # same as tm stock note; one commit
@@ -93,15 +93,15 @@ tm entity rename ID|ALIAS NEW_NAME          # old name kept as an alias; one com
 tm entity purge ID|ALIAS                    # hard delete, explicit only; one commit
 tm stock add KIND --entity ID|ALIAS --set f=v [--parent STOCK] [--source-aliquot ALQ]
                  [--aliquots N] [--status S] [--box NAME --slot A1 [--slot A2 ...]]
-                 [--quantity 500 --unit ml]
+                 [--quantity 500 --unit ml] [--id ID]
 tm stock show|list|edit ...                 # list [KIND] [--available-only] [--where FILTER ...] [--where-any FILTER ...]
                                             #      [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...]
 tm stock note REF [TEXT] [--append] [--clear]   # notes in $VISUAL/$EDITOR; TEXT only with --append; one commit
 tm stock renumber [--id NEW | --auto | --map PATH] [--json] [REF ...]
                  # legacy id → strategy-shaped id(s); old ids stay as aliases; one commit
 tm stock purge ID|ALIAS                     # hard delete, explicit only; one commit
-tm stock aliquot STOCK AMOUNT UNIT [--count N] [--status S] [--box NAME --slot S ...]   # = tm aliquot add --quantity AMOUNT --unit UNIT.
-tm aliquot add STOCK [--count N] [--status S] [--box NAME --slot S ...] [--quantity Q --unit U]
+tm stock aliquot STOCK AMOUNT UNIT [--count N] [--status S] [--box NAME --slot S ...] [--id ID ...]   # = tm aliquot add --quantity AMOUNT --unit UNIT.
+tm aliquot add STOCK [--count N] [--status S] [--box NAME --slot S ...] [--quantity Q --unit U] [--id ID ...]
 tm aliquot show ALQ                          # one tube: status, quantity, stock, box path, events
 tm aliquot edit ALQ --set field=value ... [-m MSG]   # correct quantity/unit/created_at; one edit event, one commit
 tm aliquot list [STOCK] [--kind KIND] [--box NAME] [--status S ...] [--available-only | --not-in-stock]
@@ -114,7 +114,7 @@ tm aliquot use ALQ --revert-last -m MSG [--yes]
 tm aliquot status ALQ NEW [--force] [-m MSG]   # NEW: pending|stored|missing|consumed (§1.1); MSG required with --force
 tm aliquot label ALQ LABEL [--replace]       # set label; --replace keeps the old label as an alias
 tm aliquot purge ALQ                                  # hard delete, explicit only
-tm box add KIND NAME [--in PARENT [--slot S]] [--set f=v ...]   # PARENT: a named or slotless box, never a grid
+tm box add KIND NAME [--in PARENT [--slot S]] [--set f=v ...] [--id ID]   # PARENT: a named or slotless box, never a grid
 tm box show NAME            # terminal grid / list; --json gives {id, box, kind, geometry, path, aliases, slots:[...]}
 tm box list [--where FILTER ...] [--where-any FILTER ...] [--columns NAMES ...] [--hide-columns NAMES ...] [--sort KEYS ...] ; tm box move NAME --in PARENT [--slot S]   # never into a grid box
 tm box rename NAME NEW_NAME   # old name kept as an alias; v_box_<old> → v_box_<new>; one commit
@@ -677,12 +677,16 @@ description: its geometry, the resolved row/column or slot labels, its slot coun
 whether it holds boxes. They come from the effective schema only — the capacity is the same
 `tm box list` formula — so choosing a kind never queries occupancy.
 
-**Every writable creation property.** Apart from the generated ids and timestamps, every property
-`tm <object> add` can write is asked: `--id` stays an add-only option (back-filling and migration)
-and is never a form question. A `notes` field declared by the chosen kind is a normal kind field,
-asked in schema order, and is then the only notes question; when the kind has no `notes` field the
-form asks the core `notes` question at the end (entity, stock and box) and stores it in the core
-column. No step key is asked twice in one plan.
+**Every writable creation property.** Apart from timestamps, every property `tm <object> add` can
+write is asked, including an optional **id** step at the end of every form (leave blank to
+auto-generate): `entity` and `stock` validate against the ledger's configured ID strategy, `box`
+validates as a strict UUID, and `aliquot` accepts one `<stock_id>.<seq>` ID per aliquot
+(comma- or newline-separated, matching the chosen stock and count, with no duplicates); every
+explicit ID is checked for format and uniqueness both on the step and on write. A `notes` field
+declared by the chosen kind is a normal kind field, asked in schema order, and is then the only
+notes question; when the kind has no `notes` field the form asks the core `notes` question before
+`id` (entity, stock and box) and stores it in the core column. No step key is asked twice in one
+plan.
 
 **Per-type checks** happen as you type, so a mistake is caught on the field that caused it:
 

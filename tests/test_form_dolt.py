@@ -194,6 +194,7 @@ def test_entity_form_stores_what_add_stores(ledger_factory) -> None:
         "reagent",  # category
         "AL-1, AL-2",  # aliases
         "Made interactively.",  # notes
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.entities.add(
@@ -253,6 +254,7 @@ def test_stock_form_stores_what_add_stores(ledger_factory) -> None:
         form_parent["id"],  # parent stock
         form_source,  # source aliquot
         "Derived for the assay.",  # notes
+        "",  # id (auto)
         "y",  # review: write
     )
     asked = [prompt.step.key if prompt.step else "review" for prompt in source.prompts]
@@ -266,6 +268,7 @@ def test_stock_form_stores_what_add_stores(ledger_factory) -> None:
         "parent",
         "source_aliquot",
         "notes",
+        "id",
         "review",
     ]
 
@@ -374,6 +377,7 @@ def test_aliquot_form_stores_what_add_stores(ledger_factory) -> None:
         "FORM-96",  # box
         "",  # slots: Enter accepts the next free ones
         "",  # status: skip (the placement default)
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.aliquots.add(
@@ -462,6 +466,7 @@ def test_aliquot_form_with_quantity_and_unit_stores_what_add_stores(
         "FORM-96",  # box
         "",  # slots: Enter accepts the next free ones
         "",  # status: skip (the placement default)
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.aliquots.add(
@@ -521,6 +526,7 @@ def test_aliquot_form_zero_quantity_is_stored_with_its_unit(ledger_factory) -> N
         "ZERO-96",  # box
         "",  # slots
         "",  # status: skip (the placement default)
+        "",  # id (auto)
         "y",  # review: write
     )
 
@@ -584,6 +590,7 @@ def test_t5_aliquot_form_status_matches_add(ledger_factory) -> None:
         "",  # quantity: none
         "",  # box: none
         "missing",  # status: explicitly not the placement default
+        "",  # id (auto)
         "y",  # review: write
     )
     added = ledger.aliquots.add(add_stock["id"], count=1, status="missing")
@@ -615,6 +622,7 @@ def test_t5_aliquot_form_status_matches_add(ledger_factory) -> None:
         "",  # quantity: none
         "",  # box: none
         "",  # status: skip (the placement default)
+        "",  # id (auto)
         "y",  # review: write
     )
     default_add = ledger.aliquots.add(add_stock["id"], count=1)
@@ -643,6 +651,7 @@ def test_box_form_stores_what_add_stores(ledger_factory) -> None:
         "RACK-1",  # parent (a slotted rack, so the slot step appears)
         "1",  # slot
         "Handwritten label.",  # notes
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.boxes.add(
@@ -686,6 +695,7 @@ def test_box_form_stores_box_kind_fields_what_add_stores(ledger_factory) -> None
         "3",  # count
         "",  # parent: none
         "",  # notes: none
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.boxes.add(
@@ -693,7 +703,7 @@ def test_box_form_stores_box_kind_fields_what_add_stores(ledger_factory) -> None
     )
 
     asked = [prompt.step.key for prompt in source.prompts if prompt.step]
-    assert asked == ["kind", "name", "label", "count", "parent", "notes"]
+    assert asked == ["kind", "name", "label", "count", "parent", "notes", "id"]
     row_sql = (
         "SELECT b.`name`, b.`notes`, k.`label`, k.`count` FROM `box` b "
         "JOIN `box_reqbox` k ON k.`id` = b.`id` WHERE b.`id` = %s"
@@ -739,6 +749,7 @@ def entity_replies(name: str, aliases: str = "SH-1, SH-2") -> tuple[Reply, ...]:
         Reply(text="reagent"),  # category
         Reply(text=aliases),  # aliases
         Reply(text="Same message as add."),  # notes
+        Reply(text=""),  # id (auto)
         Reply(text="y"),  # review: write
     )
 
@@ -838,6 +849,7 @@ def test_add_form_cli_aliquot_quantity_and_json_match_add(
         "ml",  # unit
         "",  # box: none
         "",  # status: skip (the placement default)
+        "",  # id (auto)
         "y",  # review: write
     )
     monkeypatch.setattr(form_commands, "_stdin_is_tty", lambda: True)
@@ -967,6 +979,7 @@ def test_long_description_is_stored_in_full_but_never_shown(
         "",  # category: skip
         "",  # aliases: none
         "",  # notes: skip
+        "",  # id (auto)
         "y",  # review: write
     )
     added = add_ledger.entities.add(
@@ -1007,4 +1020,119 @@ def test_resolver_lists_entity_kind_refs_from_prefixed_table(
 
     assert [choice.value for choice in choices] == [created["id"]]
     assert created["id"] in tokens
+
+
+def test_add_form_explicit_ids_validate_and_store_for_all_objects(
+    ledger_factory,
+) -> None:
+    """Every ``add-form`` validates explicit IDs for format & uniqueness on real Dolt."""
+    ledger = ledger_factory([BASE], name="form-explicit-ids", id_prefix="12")
+
+    taken_entity = "aaaaaaaa-1111-4111-8111-111111111111"
+    fresh_entity = "aaaaaaaa-1111-4111-8111-222222222222"
+    ledger.entities.add("item", name="Taken Entity", id=taken_entity)
+
+    # 1. Entity add-form: rejects malformed UUID and duplicate UUID, then accepts fresh UUID.
+    entity_created, entity_src = run_form(
+        ledger,
+        "entity",
+        "1",  # item
+        "Form Entity",  # name
+        "",  # description
+        "",  # category
+        "",  # aliases
+        "",  # notes
+        "not-a-uuid",  # id: malformed
+        taken_entity,  # id: already exists
+        fresh_entity,  # id: valid & unique
+        "y",  # review: write
+    )
+    assert entity_created["id"] == fresh_entity
+    assert any("malformed uuid id" in (p.error or "") for p in entity_src.prompts)
+    assert any("already exists" in (p.error or "") for p in entity_src.prompts)
+
+    # 2. Stock add-form: rejects malformed datecode and duplicate, then accepts valid datecode.
+    taken_stock = "1226FP01"
+    fresh_stock = "1226FP09"
+    ledger.stocks.add(
+        "lot",
+        entity=taken_entity,
+        values={"supplier": "Acme"},
+        aliquots=0,
+        id=taken_stock,
+    )
+
+    stock_created, stock_src = run_form(
+        ledger,
+        "stock",
+        "1",  # lot
+        fresh_entity,  # entity
+        "Acme",  # supplier
+        "",  # catalog_no
+        "",  # received_on
+        "",  # expires_on
+        "",  # parent
+        "",  # source_aliquot
+        "",  # notes
+        "9926FP01",  # id: wrong prefix
+        taken_stock,  # id: already exists
+        fresh_stock,  # id: valid & unique
+        "y",  # review: write
+    )
+    assert stock_created["id"] == fresh_stock
+    assert any("malformed datecode id" in (p.error or "") for p in stock_src.prompts)
+    assert any("already exists" in (p.error or "") for p in stock_src.prompts)
+
+    # 3. Aliquot add-form: rejects wrong count / wrong stock / duplicate / taken, then accepts multi IDs.
+    ledger.aliquots.add(fresh_stock, id=f"{fresh_stock}.1")
+    aliquot_created, alq_src = run_form(
+        ledger,
+        "aliquot",
+        "1",  # lot
+        fresh_stock,  # stock
+        "2",  # count
+        "",  # quantity
+        "",  # box
+        "",  # status
+        f"{fresh_stock}.2",  # id: wrong count
+        f"{taken_stock}.2, {fresh_stock}.3",  # id: wrong stock
+        f"{fresh_stock}.1, {fresh_stock}.3",  # id: already exists
+        f"{fresh_stock}.4, {fresh_stock}.4",  # id: duplicate in batch
+        f"{fresh_stock}.5, {fresh_stock}.8",  # id: valid & unique
+        "y",  # review: write
+    )
+    assert aliquot_created["ids"] == [f"{fresh_stock}.5", f"{fresh_stock}.8"]
+    assert stored_ids(ledger, fresh_stock) == [
+        f"{fresh_stock}.1",
+        f"{fresh_stock}.5",
+        f"{fresh_stock}.8",
+    ]
+    alq_errors = [p.error or "" for p in alq_src.prompts if p.error]
+    assert any("one id per aliquot" in err for err in alq_errors)
+    assert any("belongs to stock" in err for err in alq_errors)
+    assert any("already exists" in err for err in alq_errors)
+    assert any("duplicate aliquot id" in err for err in alq_errors)
+
+    # 4. Box add-form: rejects non-UUID and duplicate UUID, then accepts fresh UUID.
+    taken_box = "bbbbbbbb-1111-4111-8111-111111111111"
+    fresh_box = "bbbbbbbb-1111-4111-8111-222222222222"
+    ledger.boxes.add("grid9x9", "TakenBox", id=taken_box)
+
+    box_created, box_src = run_form(
+        ledger,
+        "box",
+        "grid9x9",  # kind
+        "FormBox",  # name
+        "",  # parent
+        "",  # notes
+        "NOT-A-UUID",  # id: malformed
+        taken_box,  # id: already exists
+        fresh_box,  # id: valid & unique
+        "y",  # review: write
+    )
+    assert box_created["id"] == fresh_box
+    assert ledger.boxes.show("FormBox")["id"] == fresh_box
+    assert any("malformed uuid id" in (p.error or "") for p in box_src.prompts)
+    assert any("already exists" in (p.error or "") for p in box_src.prompts)
+
 

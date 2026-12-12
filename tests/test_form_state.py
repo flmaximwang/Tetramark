@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from tetramark.core.ids import DatecodeIds, IdError, UuidIds, aliquot_id, parse_aliquot_id
 from tetramark.core.objects import (
     _parse_quantity_unit,
     default_aliquot_status,
@@ -120,6 +121,12 @@ class FakeResolver:
             "fp": [("s1", "1226FP01"), ("s2", "1226FP02")],
             "al": [("a1", "1226FP01-A1"), ("a2", "1226FP01-A2")],
         }
+        self.taken_ids: dict[str, set[str]] = {
+            "entity": {"11111111-1111-4111-8111-111111111111"},
+            "stock": {"1226FP01"},
+            "aliquot": {"s1.1"},
+            "box": {"22222222-2222-4222-8222-222222222222"},
+        }
 
     def resolve_ref(
         self, target: str, text: str, *, allowed_kinds: tuple[str, ...] = ()
@@ -187,6 +194,30 @@ class FakeResolver:
 
     def free_slots(self, box: str) -> list[str]:
         return list(self.boxes.get(box, {}).get("free", []))
+
+    def validate_id(
+        self, object_type: str, value: str, *, stock_id: str | None = None
+    ) -> str:
+        try:
+            if object_type in ("entity", "box"):
+                checked = UuidIds().require_valid(value)
+            elif object_type == "stock":
+                checked = DatecodeIds("12").require_valid(value)
+            elif object_type == "aliquot":
+                parsed_stock, seq = parse_aliquot_id(value)
+                if stock_id is not None and parsed_stock != stock_id:
+                    raise IdError(
+                        f"aliquot id {value!r} belongs to stock {parsed_stock!r}, "
+                        f"not {stock_id!r}"
+                    )
+                checked = aliquot_id(parsed_stock, seq)
+            else:
+                raise FormError(f"unsupported object type {object_type!r}")
+        except IdError as exc:
+            raise FormError(str(exc)) from None
+        if checked in self.taken_ids.get(object_type, set()):
+            raise FormError(f"{object_type} id {checked!r} already exists")
+        return checked
 
 
 class RepoBaseResolver(FakeResolver):
@@ -304,6 +335,7 @@ def test_entity_steps_follow_schema_order_and_skip_computed() -> None:
         "legacy",
         "aliases",
         "notes",
+        "id",
     ]
     assert "display" not in keys  # computed
     by_key = {step.key: step for step in steps}
@@ -328,6 +360,7 @@ def test_stock_and_box_and_aliquot_steps() -> None:
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
     assert stock["entity"].required is True
     assert stock["entity"].allowed_kinds == ("item", "plasmid")
@@ -335,7 +368,7 @@ def test_stock_and_box_and_aliquot_steps() -> None:
     assert "aliquots" not in stock and "box" not in stock and "slots" not in stock
 
     box = [step.key for step in build_plan(FULL, "box").steps("grid96")]
-    assert box == ["name", "parent", "slot", "notes"]
+    assert box == ["name", "parent", "slot", "notes", "id"]
 
     aliquot = [step.key for step in build_plan(FULL, "aliquot").steps("prep")]
     assert aliquot == [
@@ -346,6 +379,7 @@ def test_stock_and_box_and_aliquot_steps() -> None:
         "box",
         "slots",
         "status",
+        "id",
     ]
 
 
@@ -372,6 +406,7 @@ def test_aliquot_asks_the_quantity_and_the_unit_after_the_count() -> None:
         "box",
         "slots",
         "status",
+        "id",
     ]
     by_key = {step.key: step for step in steps}
     assert by_key["quantity"].type == "quantity"
@@ -394,6 +429,7 @@ def test_the_unit_is_asked_only_after_a_quantity() -> None:
         "unit",
         "box",
         "status",
+        "id",
     ]
 
 
@@ -510,6 +546,7 @@ def test_a_review_jump_that_clears_the_quantity_drops_the_unit() -> None:
     at(state, "unit").submit("ml")
     at(state, "box").submit("")
     at(state, "status").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     rows = {row.label: row.value for row in state.review_rows()}
     assert rows["quantity"] == "2.5"
@@ -528,6 +565,7 @@ def test_the_review_shows_the_quantity_and_the_unit() -> None:
     at(state, "unit").submit("ml")
     at(state, "box").submit("")
     at(state, "status").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     rows = {row.label: row.value for row in state.review_rows()}
     assert rows["quantity"] == "2.5"
@@ -538,6 +576,7 @@ def test_the_review_shows_the_quantity_and_the_unit() -> None:
     at(state, "quantity").submit("")
     at(state, "box").submit("")
     at(state, "status").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     rows = {row.label: row.value for row in state.review_rows()}
     assert rows["quantity"] == ""
@@ -572,6 +611,7 @@ def test_stock_form_walks_kind_entity_fields_and_reviews_without_aliquots() -> N
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
     assert "aliquots" not in steps and "box" not in steps and "slots" not in steps
 
@@ -583,6 +623,7 @@ def test_stock_form_walks_kind_entity_fields_and_reviews_without_aliquots() -> N
     at(state, "parent").submit("")
     at(state, "source_aliquot").submit("")
     at(state, "notes").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     labels = [row.label for row in state.review_rows()]
     assert labels == [
@@ -595,9 +636,10 @@ def test_stock_form_walks_kind_entity_fields_and_reviews_without_aliquots() -> N
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
     assert not {"aliquots", "box", "slots"} & set(labels)
-    assert [row.number for row in state.review_rows()] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [row.number for row in state.review_rows()] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 
 # ---------------------------------------------------------------------------
@@ -858,6 +900,8 @@ def test_slots_default_question_mark_and_slotless_box() -> None:
     assert state.answers["slots"] == ["A1", "A2"]
     assert state.current().key == "status"
     state.submit("")
+    assert state.current().key == "id"
+    state.submit("")
     assert state.mode == "review"
 
     # A slotless box has no slots step at all.
@@ -867,6 +911,8 @@ def test_slots_default_question_mark_and_slotless_box() -> None:
     at(state, "count").submit("1")
     at(state, "box").submit("SHELF")
     assert state.current().key == "status"
+    state.submit("")
+    assert state.current().key == "id"
     state.submit("")
     assert state.mode == "review"
     assert "slots" not in state.answers
@@ -990,11 +1036,12 @@ def test_review_rows_jump_write_and_cancel() -> None:
     state.submit("BOX-1")
     state.submit("")  # parent skipped
     state.submit("")  # notes skipped
+    state.submit("")  # id skipped
     assert state.mode == "review"
     rows = state.review_rows()
-    assert [row.number for row in rows] == [1, 2, 3, 4]
-    assert [row.label for row in rows] == ["kind", "name", "parent", "notes"]
-    assert [row.value for row in rows] == ["grid96", "BOX-1", "", ""]
+    assert [row.number for row in rows] == [1, 2, 3, 4, 5]
+    assert [row.label for row in rows] == ["kind", "name", "parent", "notes", "id"]
+    assert [row.value for row in rows] == ["grid96", "BOX-1", "", "", ""]
     # The review's kind row is the kind name only: the facts live on the kind
     # step of the form, never in the review or the write payload.
     assert (rows[0].label, rows[0].value) == ("kind", "grid96")
@@ -1014,6 +1061,7 @@ def test_review_rows_jump_write_and_cancel() -> None:
     state.submit("BOX-1")
     state.submit("")
     state.submit("")
+    state.submit("")
     state.review_input("y")
     assert state.mode == "write"
 
@@ -1022,6 +1070,7 @@ def test_review_rejects_unknown_step() -> None:
     state = state_for("box")
     state.submit("1")
     state.submit("BOX-1")
+    state.submit("")
     state.submit("")
     state.submit("")
     state.review_input("9")
@@ -1041,6 +1090,7 @@ def test_core_rejection_focuses_the_failing_field() -> None:
     at(state, "parent").submit("")
     at(state, "source_aliquot").submit("")
     at(state, "notes").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     state.review_input("y")
     assert state.mode == "write"
@@ -1059,6 +1109,7 @@ def test_core_rejection_focuses_the_failing_field() -> None:
     at(state, "box").submit("GRID1")
     state.submit("")
     at(state, "status").submit("")
+    at(state, "id").submit("")
     assert state.mode == "review"
     state.review_input("y")
     assert state.mode == "write"
@@ -1092,6 +1143,7 @@ def test_entity_payload() -> None:
     assert payload["values"]["name"] == "Thing"
     assert payload["values"]["notes"] == "free text"
     assert payload["values"]["seq"] == "ACGT"
+    assert payload["id"] is None
 
 
 def test_stock_payload_uses_core_arguments() -> None:
@@ -1111,6 +1163,7 @@ def test_stock_payload_uses_core_arguments() -> None:
         "aliquots": 0,
         "parent": None,
         "source_aliquot": None,
+        "id": None,
     }
 
 
@@ -1137,6 +1190,7 @@ def test_aliquot_and_box_payloads() -> None:
         "box": "RACK1",
         "slots": ["top"],
         "status": "missing",
+        "ids": [],
     }
 
     # Without a quantity there is no unit either: both are None, which the
@@ -1153,6 +1207,7 @@ def test_aliquot_and_box_payloads() -> None:
         "box": None,
         "slots": [],
         "status": None,
+        "ids": [],
     }
 
     box = state_for("box")
@@ -1167,6 +1222,7 @@ def test_aliquot_and_box_payloads() -> None:
         "parent": "SHELF",
         "slot": None,
         "notes": "n",
+        "id": None,
     }
 
 
@@ -1186,6 +1242,7 @@ def test_t1_stock_form_asks_every_writable_creation_property() -> None:
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
     parent = steps["parent"]
     assert (parent.type, parent.target, parent.allowed_kinds) == (
@@ -1227,6 +1284,7 @@ def test_t1_stock_form_asks_every_writable_creation_property() -> None:
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
 
 
@@ -1240,8 +1298,10 @@ def test_t1_aliquot_form_asks_the_creation_status_last() -> None:
         "box",
         "slots",
         "status",
+        "id",
     ]
-    status = steps[-1]
+    status = steps[-2]
+    assert status.key == "status"
     assert status.type == "enum"
     assert status.required is False and status.default is None
 
@@ -1259,33 +1319,34 @@ def test_t1_aliquot_form_asks_the_creation_status_last() -> None:
         "box",
         "slots",
         "status",
+        "id",
     ]
 
 
 def test_t1_entity_and_box_steps_are_unchanged() -> None:
     entity = [step.key for step in build_plan(FULL, "entity").steps("everything")]
-    assert entity[-2:] == ["aliases", "notes"]
+    assert entity[-3:] == ["aliases", "notes", "id"]
     assert entity.count("notes") == 1
     box = [step.key for step in build_plan(FULL, "box").steps("grid96")]
-    assert box == ["name", "parent", "slot", "notes"]
+    assert box == ["name", "parent", "slot", "notes", "id"]
 
 
 def test_t2_a_kind_owned_notes_field_is_the_only_notes_question() -> None:
     entity = [step.key for step in build_plan(NOTES, "entity").steps("noted_item")]
-    assert entity == ["name", "notes", "aliases"]
+    assert entity == ["name", "notes", "aliases", "id"]
     stock = [step.key for step in build_plan(NOTES, "stock").steps("noted_lot")]
-    assert stock == ["entity", "notes", "parent", "source_aliquot"]
+    assert stock == ["entity", "notes", "parent", "source_aliquot", "id"]
     box = [step.key for step in build_plan(NOTES, "box").steps("noted_box")]
-    assert box == ["name", "notes", "parent", "slot"]
+    assert box == ["name", "notes", "parent", "slot", "id"]
     for keys in (entity, stock, box):
         assert keys.count("notes") == 1
 
     # The visible steps agree: the kind field is the only notes question.
     # (The box's ``slot`` step only appears once a slotted parent is chosen.)
     for object_type, expected in (
-        ("entity", ["kind", "name", "notes", "aliases"]),
-        ("stock", ["kind", "entity", "notes", "parent", "source_aliquot"]),
-        ("box", ["kind", "name", "notes", "parent"]),
+        ("entity", ["kind", "name", "notes", "aliases", "id"]),
+        ("stock", ["kind", "entity", "notes", "parent", "source_aliquot", "id"]),
+        ("box", ["kind", "name", "notes", "parent", "id"]),
     ):
         state = state_for(object_type, resolver=NotesFieldResolver(), schema=NOTES)
         state.submit("1")
@@ -1311,6 +1372,7 @@ def test_t2_the_kind_notes_field_is_stored_in_values_not_in_core_notes() -> None
         "aliquots": 0,
         "parent": None,
         "source_aliquot": None,
+        "id": None,
     }
 
     box = state_for("box", resolver=NotesFieldResolver(), schema=NOTES)
@@ -1324,6 +1386,7 @@ def test_t2_the_kind_notes_field_is_stored_in_values_not_in_core_notes() -> None
         "parent": None,
         "slot": None,
         "notes": None,
+        "id": None,
     }
 
 
@@ -1383,15 +1446,15 @@ def test_t3_parent_and_source_aliquot_refs_resolve_search_and_skip() -> None:
 
 
 def test_t3_status_values_come_from_the_schema_in_set_order() -> None:
-    fixed = build_plan(REPO_BASE, "aliquot").steps("lot")[-1]
+    fixed = build_plan(REPO_BASE, "aliquot").steps("lot")[-2]
     assert fixed.key == "status"
     assert fixed.type == "enum"
     assert fixed.values == ("pending", "stored", "missing", "consumed")
 
     # The legacy fixture's per-kind sets: the cryo set has no ``pending``.
-    legacy_cryo = build_plan(LEGACY, "aliquot").steps("cell_vial")[-1]
+    legacy_cryo = build_plan(LEGACY, "aliquot").steps("cell_vial")[-2]
     assert legacy_cryo.values == ("stored", "missing", "thawed")
-    legacy_tube = build_plan(LEGACY, "aliquot").steps("lot")[-1]
+    legacy_tube = build_plan(LEGACY, "aliquot").steps("lot")[-2]
     assert legacy_tube.values == ("pending", "stored", "missing", "consumed")
 
     for status in (fixed, legacy_cryo, legacy_tube):
@@ -1470,7 +1533,7 @@ def test_t3_a_set_with_no_in_stock_status_falls_back_to_its_first_status(
     schema = load_schema(
         LedgerConfig(name="archive", presets=[str(preset)]), base_dir=tmp_path
     )
-    status = build_plan(schema, "aliquot").steps("archive_lot")[-1]
+    status = build_plan(schema, "aliquot").steps("archive_lot")[-2]
     assert status.key == "status"
     assert status.values == ("filed", "gone")
 
@@ -1527,6 +1590,7 @@ def test_t4_stock_payload_carries_lineage_and_notes() -> None:
         "aliquots": 0,
         "parent": "s1",
         "source_aliquot": "a2",
+        "id": None,
     }
 
     skipped = state_for("stock")
@@ -1541,6 +1605,7 @@ def test_t4_stock_payload_carries_lineage_and_notes() -> None:
         "aliquots": 0,
         "parent": None,
         "source_aliquot": None,
+        "id": None,
     }
 
 
@@ -1586,11 +1651,12 @@ def test_t4_review_rows_list_the_new_steps() -> None:
         ("parent", "s1"),
         ("source_aliquot", ""),
         ("notes", "free text"),
+        ("id", ""),
     ):
         at(state, key).submit(text)
     assert state.mode == "review"
     rows = state.review_rows()
-    assert [row.number for row in rows] == list(range(1, 10))
+    assert [row.number for row in rows] == list(range(1, 11))
     assert [row.label for row in rows] == [
         "kind",
         "entity",
@@ -1601,6 +1667,7 @@ def test_t4_review_rows_list_the_new_steps() -> None:
         "parent",
         "source_aliquot",
         "notes",
+        "id",
     ]
     assert [row.value for row in rows] == [
         "bacterial",
@@ -1612,6 +1679,7 @@ def test_t4_review_rows_list_the_new_steps() -> None:
         "1226FP01",
         "",
         "free text",
+        "",
     ]
 
     state = state_for("aliquot")
@@ -1622,6 +1690,7 @@ def test_t4_review_rows_list_the_new_steps() -> None:
     at(state, "box").submit("GRID1")
     at(state, "slots").submit("")
     at(state, "status").submit("missing")
+    at(state, "id").submit("")
     assert state.mode == "review"
     rows = state.review_rows()
     assert [row.label for row in rows] == [
@@ -1632,6 +1701,7 @@ def test_t4_review_rows_list_the_new_steps() -> None:
         "box",
         "slots",
         "status",
+        "id",
     ]
     assert [row.value for row in rows] == [
         "bacterial",
@@ -1641,7 +1711,103 @@ def test_t4_review_rows_list_the_new_steps() -> None:
         "GRID1 (grid96)",
         "A1, A2",
         "missing",
+        "",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Explicit ID step in add-form (format + uniqueness)
+# ---------------------------------------------------------------------------
+
+
+def test_explicit_id_step_validates_format_and_uniqueness_for_entity_stock_box() -> None:
+    # Entity (UUID)
+    entity = state_for("entity")
+    entity.submit("1")
+    at(entity, "id").submit("not-a-uuid")
+    assert "malformed uuid id" in (entity.error or "")
+    assert "id" not in entity.answers
+
+    at(entity, "id").submit("11111111-1111-4111-8111-111111111111")
+    assert "already exists" in (entity.error or "")
+    assert "id" not in entity.answers
+
+    at(entity, "id").submit("33333333-3333-4333-8333-333333333333")
+    assert entity.error is None
+    assert entity.answers["id"] == "33333333-3333-4333-8333-333333333333"
+    assert entity.payload()["id"] == "33333333-3333-4333-8333-333333333333"
+
+    # Stock (datecode prefix 12)
+    stock = state_for("stock")
+    stock.submit("1")
+    at(stock, "entity").submit("p1")
+    at(stock, "id").submit("BAD-ID")
+    assert "malformed datecode id" in (stock.error or "")
+    at(stock, "id").submit("1226FP01")
+    assert "already exists" in (stock.error or "")
+    at(stock, "id").submit("1226FP09")
+    assert stock.error is None
+    assert stock.payload()["id"] == "1226FP09"
+
+    # Box (UUID)
+    box = state_for("box")
+    box.submit("1")
+    at(box, "name").submit("BOX-X")
+    at(box, "id").submit("BOX-ID-1")
+    assert "malformed uuid id" in (box.error or "")
+    at(box, "id").submit("22222222-2222-4222-8222-222222222222")
+    assert "already exists" in (box.error or "")
+    at(box, "id").submit("44444444-4444-4444-8444-444444444444")
+    assert box.error is None
+    assert box.payload()["id"] == "44444444-4444-4444-8444-444444444444"
+
+
+def test_explicit_id_step_validates_aliquot_ids_count_format_dupes_and_stock_change() -> None:
+    state = state_for("aliquot")
+    state.submit("1")
+    at(state, "stock").submit("s1")
+    at(state, "count").submit("2")
+
+    # Wrong count
+    at(state, "id").submit("s1.2")
+    assert "give one id per aliquot (2 expected, 1 given)" in (state.error or "")
+
+    # Malformed aliquot id
+    at(state, "id").submit("s1.2, bad")
+    assert "malformed aliquot id" in (state.error or "")
+
+    # Wrong stock
+    at(state, "id").submit("s1.2, s2.3")
+    assert "belongs to stock 's2', not 's1'" in (state.error or "")
+
+    # Already exists in ledger
+    at(state, "id").submit("s1.1, s1.2")
+    assert "already exists" in (state.error or "")
+
+    # Duplicate within the same submission
+    at(state, "id").submit("s1.2, s1.2")
+    assert "duplicate aliquot id 's1.2'" in (state.error or "")
+
+    # Valid comma-separated / newline-separated
+    at(state, "id").submit("s1.5\ns1.9")
+    assert state.error is None
+    assert state.answers["id"] == ["s1.5", "s1.9"]
+    assert state.payload()["ids"] == ["s1.5", "s1.9"]
+
+    # Changing count drops mismatched explicit IDs
+    at(state, "count").submit("3")
+    assert "id" not in state.answers
+
+    # Changing stock drops explicit IDs
+    at(state, "count").submit("2")
+    at(state, "id").submit("s1.5, s1.9")
+    assert state.answers["id"] == ["s1.5", "s1.9"]
+    at(state, "stock").submit("s2")
+    assert "id" not in state.answers
+
+    # Core rejection mentioning id focuses the id step
+    state.reject("aliquot id 's2.1' already exists")
+    assert (state.mode, state.current().key) == ("input", "id")
 
 
 # ---------------------------------------------------------------------------

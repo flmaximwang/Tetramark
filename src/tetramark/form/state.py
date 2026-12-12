@@ -106,6 +106,12 @@ class Resolver(Protocol):
     def free_slots(self, box: str) -> list[str]:  # pragma: no cover - protocol
         ...
 
+    def validate_id(
+        self, object_type: str, value: str, *, stock_id: str | None = None
+    ) -> str:  # pragma: no cover - protocol
+        """Validate an explicit id for format and uniqueness; raise :class:`FormError`."""
+        ...
+
 
 def short_form(text: str, *, pasted: bool = False) -> str:
     """The never-in-full rendering of a long value.
@@ -653,6 +659,34 @@ class FormState:
                     f"{step.label} must be at least {step.minimum} (got {number})"
                 )
             value = str(number)
+        elif kind == "id":
+            value = self.resolver.validate_id(
+                self.plan.object_type, raw.strip()
+            )
+        elif kind == "aliquot_ids":
+            values = parse_multi(raw)
+            if not values:
+                return SKIP, None
+            expected = self._count()
+            if len(values) != expected:
+                raise FormError(
+                    f"{step.label}: give one id per aliquot "
+                    f"({expected} expected, {len(values)} given)"
+                )
+            stock_id = self.answers.get("stock")
+            seen: set[str] = set()
+            validated: list[str] = []
+            for item in values:
+                checked = self.resolver.validate_id(
+                    "aliquot",
+                    item,
+                    stock_id=str(stock_id) if stock_id is not None else None,
+                )
+                if checked in seen:
+                    raise FormError(f"duplicate aliquot id {checked!r}")
+                seen.add(checked)
+                validated.append(checked)
+            value = validated
         elif kind in ("computed", "kind"):  # pragma: no cover - never asked
             raise FormError(f"field {step.label!r} cannot be filled in here")
         else:  # pragma: no cover - Step.type is exhaustive
@@ -721,6 +755,14 @@ class FormState:
             self.answers.pop("slots", None)
         if step.key == "parent":
             self.answers.pop("slot", None)
+        if self.plan.object_type == "aliquot":
+            if step.key == "stock":
+                # Explicit aliquot IDs embed the stock ID: clear them on stock change.
+                self.answers.pop("id", None)
+            elif step.key == "count" and "id" in self.answers:
+                existing_ids = self.answers["id"]
+                if isinstance(existing_ids, list) and len(existing_ids) != self._count():
+                    self.answers.pop("id", None)
 
     def _skip(self, step: Step) -> None:
         self.answers.pop(step.key, None)
@@ -819,6 +861,7 @@ class FormState:
                 "values": values,
                 "name": name,
                 "aliases": list(answers.get("aliases") or []),
+                "id": answers.get("id"),
             }
         if object_type == "stock":
             values = dict(field_values)
@@ -833,6 +876,7 @@ class FormState:
                 "aliquots": 0,
                 "parent": answers.get("parent"),
                 "source_aliquot": answers.get("source_aliquot"),
+                "id": answers.get("id"),
             }
         if object_type == "aliquot":
             return {
@@ -847,6 +891,7 @@ class FormState:
                 # None keeps the add command's placement default; the core
                 # rule is never re-implemented here.
                 "status": answers.get("status"),
+                "ids": list(answers.get("id") or []),
             }
         return {
             "kind": kind,
@@ -857,6 +902,7 @@ class FormState:
             # A kind that declares its own ``notes`` field carries the value in
             # ``values``: the core notes argument must stay NULL.
             "notes": None if "notes" in kind_object.fields else answers.get("notes"),
+            "id": answers.get("id"),
         }
 
     def reject(self, message: str) -> None:

@@ -37,6 +37,7 @@ def write_payload(
             values=payload["values"],
             name=payload.get("name"),
             aliases=payload.get("aliases") or None,
+            id=payload.get("id"),
         )
     if object_type == "stock":
         return ledger.stocks.add(
@@ -46,6 +47,7 @@ def write_payload(
             aliquots=0,
             parent=payload.get("parent"),
             source_aliquot=payload.get("source_aliquot"),
+            id=payload.get("id"),
         )
     if object_type == "aliquot":
         return ledger.aliquots.add(
@@ -56,6 +58,7 @@ def write_payload(
             quantity=payload.get("quantity"),
             unit=payload.get("unit"),
             status=payload.get("status"),
+            ids=payload.get("ids") or None,
         )
     if object_type == "box":
         return ledger.boxes.add(
@@ -65,6 +68,7 @@ def write_payload(
             parent=payload.get("parent"),
             slot=payload.get("slot"),
             notes=payload.get("notes"),
+            id=payload.get("id"),
         )
     raise ValueError(f"unknown form object {object_type!r}")
 
